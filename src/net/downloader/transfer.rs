@@ -7,7 +7,7 @@ use super::{
     WARMUP_DURATION, Write, atomic_rename_or_copy, check_response_status, cmp, fs, io,
     report_event, sleep,
 };
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::ui::{JobOutcome, Ui, UiEvent};
 
 use std::{
@@ -87,11 +87,9 @@ impl ChunkReader {
                     &[("secs", &timeout.as_secs().to_string())],
                 )))
             }
-            Err(RecvTimeoutError::Disconnected) => {
-                Err(ManagerError::NetworkError(
-                    t(TextId::Err_ReadThreadEnded).to_string(),
-                ))
-            }
+            Err(RecvTimeoutError::Disconnected) => Err(ManagerError::NetworkError(
+                t(TextId::Err_ReadThreadEnded).to_string(),
+            )),
         }
     }
 }
@@ -263,7 +261,8 @@ impl Downloader<'_> {
             .call()
             .map_err(|e| ManagerError::NetworkError(Self::convert_ureq_error(&e)))?;
 
-        if let Some(err) = check_response_status(&response, self.ui, t(TextId::Err_Op_DownloadFile)) {
+        if let Some(err) = check_response_status(&response, self.ui, t(TextId::Err_Op_DownloadFile))
+        {
             return Err(err);
         }
 

@@ -1,10 +1,10 @@
 //! 运行期配置：来自主站的统一配置接口 `GET /config/meta-mystia-manager`。
 //!
-//! 只包含端点地址与限速等公开参数；`client secret` 不在其中，换票由服务端完成。
+//! 只包含端点地址与限速等公开参数；`client secret` 不在其中，授权码交换由服务端完成。
 
 use crate::error::{ManagerError, Result};
 use crate::http::build_metadata_agent;
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::net::check_response_status;
 use crate::telemetry::report_event;
 use crate::ui::Ui;
@@ -23,16 +23,18 @@ pub struct RemoteConfig {
     /// 下载源（可选）
     #[serde(default)]
     pub sources: Option<SourcesConfig>,
-    /// 登录端点
-    pub sso: SsoConfig,
+    /// OAuth/OIDC 登录配置
+    pub oauth: OAuthConfig,
 }
 
 /// 登录端点。
 #[derive(Clone, Deserialize)]
-pub struct SsoConfig {
-    /// 授权页面来源
-    pub authorize_origin: String,
-    /// 换票接口地址
+pub struct OAuthConfig {
+    /// 公开的 OAuth 客户端 ID
+    pub client_id: String,
+    /// OIDC issuer；授权端点通过 Discovery 获取
+    pub issuer_url: String,
+    /// 授权码交换接口地址
     pub session_url: String,
 }
 
@@ -81,49 +83,46 @@ pub fn get(ui: &dyn Ui, config_url: &str) -> Result<RemoteConfig> {
     }
 
     let agent = build_metadata_agent(config_url);
-    let response = agent
-        .get(config_url)
-        .call()
-        .map_err(|e| {
-            ManagerError::NetworkError(tf(
-                TextId::Err_FetchConfigFailed,
-                &[("error", &e.to_string())],
-            ))
-        })?;
+    let response = agent.get(config_url).call().map_err(|e| {
+        ManagerError::NetworkError(tf(
+            TextId::Err_FetchConfigFailed,
+            &[("error", &e.to_string())],
+        ))
+    })?;
 
     if let Some(err) = check_response_status(&response, ui, t(TextId::Err_Op_FetchDownloadConfig)) {
         return Err(err);
     }
 
-    let text = response
-        .into_body()
-        .read_to_string()
-        .map_err(|e| {
-            ManagerError::NetworkError(tf(
-                TextId::Err_ReadConfigFailed,
-                &[("error", &e.to_string())],
-            ))
-        })?;
-    let config: RemoteConfig = serde_json::from_str(&text)
-        .map_err(|e| {
-            ManagerError::NetworkError(tf(
-                TextId::Err_ParseConfigFailed,
-                &[("error", &e.to_string())],
-            ))
-        })?;
+    let text = response.into_body().read_to_string().map_err(|e| {
+        ManagerError::NetworkError(tf(
+            TextId::Err_ReadConfigFailed,
+            &[("error", &e.to_string())],
+        ))
+    })?;
+    let config: RemoteConfig = serde_json::from_str(&text).map_err(|e| {
+        ManagerError::NetworkError(tf(
+            TextId::Err_ParseConfigFailed,
+            &[("error", &e.to_string())],
+        ))
+    })?;
 
+    require_oauth_client_id(&config.oauth.client_id)?;
     require_https(t(TextId::Err_Label_KeysUrl), &config.download.keys_url)?;
     require_https(
         t(TextId::Err_Label_AuthorizeOrigin),
-        &config.sso.authorize_origin,
+        &config.oauth.issuer_url,
     )?;
-    require_https(t(TextId::Err_Label_SessionUrl), &config.sso.session_url)?;
+    require_https(t(TextId::Err_Label_SessionUrl), &config.oauth.session_url)?;
     if let Some(self_update) = &config.self_update {
         require_https(t(TextId::Err_Label_SelfUpdateApi), &self_update.api_base)?;
         require_https(t(TextId::Err_Label_SelfUpdateEntry), &self_update.entry_url)?;
     }
     if let Some(sources) = &config.sources {
-        require_https(t(TextId::Log_Endpoint_BepInExPrimary), &sources.bep_in_ex_primary)?;
+        require_https(
+            t(TextId::Log_Endpoint_BepInExPrimary),
+            &sources.bep_in_ex_primary,
+        )?;
         require_https(
             t(TextId::Err_Label_GithubReleaseApi),
             &sources.github_release_api,
@@ -135,6 +134,22 @@ pub fn get(ui: &dyn Ui, config_url: &str) -> Result<RemoteConfig> {
     }
 
     Ok(config)
+}
+
+fn require_oauth_client_id(value: &str) -> Result<()> {
+    if !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b':' | b'_' | b'-'))
+    {
+        return Ok(());
+    }
+
+    Err(ManagerError::NetworkError(tf(
+        TextId::Err_ParseConfigFailed,
+        &[("error", "client_id")],
+    )))
 }
 
 /// 携带凭据或下载可执行文件的地址必须走 HTTPS。

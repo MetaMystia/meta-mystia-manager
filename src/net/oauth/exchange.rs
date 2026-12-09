@@ -1,13 +1,13 @@
-//! 换票：把浏览器回调拿到的一次性 ticket 交给下载服务，换回下载会话与账号资料。
+//! 授权码交换：把浏览器回调拿到的一次性 `code` 交给下载服务，换回本工具的下载会话。
 //!
-//! `client secret` 只保存在服务端，客户端不再直接调用主站的 validate 接口。
+//! OAuth `client_secret`、access token 和 refresh token 都只保存在下载服务端。
 
 use crate::error::{ManagerError, Result, service_error};
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 
 use serde::Deserialize;
 
-/// 换票成功后的账号资料与下载会话凭据。
+/// 授权码交换成功后的账号资料与下载会话凭据。
 pub struct DownloadSession {
     /// 换下载密钥用的会话令牌
     pub download_token: String,
@@ -37,28 +37,31 @@ struct SessionUser {
     username: String,
 }
 
-/// 用一次性 ticket 与 PKCE verifier 换取账号会话。
+/// 用一次性授权码、PKCE verifier、redirect URI 和 nonce 换取下载会话。
 pub fn create_session(
     agent: &ureq::Agent,
     session_url: &str,
     client_id: &str,
-    ticket: &str,
+    code: &str,
+    redirect_uri: &str,
+    nonce: &str,
     code_verifier: &str,
 ) -> Result<DownloadSession> {
     let request_body = serde_json::json!({
         "client_id": client_id,
-        "ticket": ticket,
+        "code": code,
         "code_verifier": code_verifier,
+        "nonce": nonce,
+        "redirect_uri": redirect_uri,
     });
-    let request_body = serde_json::to_string(&request_body)
-        .map_err(|e| {
-            ManagerError::SsoLoginFailed(tf(
-                TextId::Err_LoginBuildRequestFailed,
-                &[("error", &e.to_string())],
-            ))
-        })?;
+    let request_body = serde_json::to_string(&request_body).map_err(|e| {
+        ManagerError::OAuthLoginFailed(tf(
+            TextId::Err_LoginBuildRequestFailed,
+            &[("error", &e.to_string())],
+        ))
+    })?;
 
-    // Agent 关闭了 http_status_as_error，因此 4xx/5xx 也会回到这里，由错误码决定提示
+    // Agent 关闭了 http_status_as_error，因此 4xx/5xx 也会回到这里，由错误码决定提示。
     let response = agent
         .post(session_url)
         .header("Content-Type", "application/json")
@@ -67,23 +70,26 @@ pub fn create_session(
         .map_err(transport_error)?;
 
     let http_status = response.status().as_u16();
-    let text = response
-        .into_body()
-        .read_to_string()
-        .map_err(|e| {
-            ManagerError::SsoLoginFailed(tf(
-                TextId::Err_LoginReadResponseFailed,
-                &[("error", &e.to_string())],
-            ))
-        })?;
-
+    let text = response.into_body().read_to_string().map_err(|e| {
+        ManagerError::OAuthLoginFailed(tf(
+            TextId::Err_LoginReadResponseFailed,
+            &[("error", &e.to_string())],
+        ))
+    })?;
     let body: SessionResponse = serde_json::from_str(&text).map_err(|e| {
-        ManagerError::SsoLoginFailed(tf(
+        ManagerError::OAuthLoginFailed(tf(
             TextId::Err_LoginParseResponseFailed,
             &[("error", &e.to_string())],
         ))
     })?;
 
+    if !(200..300).contains(&http_status) || body.error.is_some() {
+        return Err(service_error(
+            t(TextId::Err_Op_Login),
+            body.error.as_deref().unwrap_or_default(),
+            http_status,
+        ));
+    }
     let (Some(download_token), Some(user)) = (body.token, body.user) else {
         return Err(service_error(
             t(TextId::Err_Op_Login),
@@ -91,6 +97,11 @@ pub fn create_session(
             http_status,
         ));
     };
+    if download_token.is_empty() || user.id.is_empty() || user.username.is_empty() {
+        return Err(ManagerError::OAuthLoginFailed(
+            t(TextId::Err_LoginInvalid).to_string(),
+        ));
+    }
 
     Ok(DownloadSession {
         download_token,
@@ -100,15 +111,15 @@ pub fn create_session(
     })
 }
 
-fn transport_error(e: ureq::Error) -> ManagerError {
-    match e {
+fn transport_error(error: ureq::Error) -> ManagerError {
+    match error {
         ureq::Error::Io(_)
         | ureq::Error::ConnectionFailed
         | ureq::Error::HostNotFound
         | ureq::Error::Timeout(_) => {
-            ManagerError::SsoLoginFailed(t(TextId::Err_LoginOffline).to_string())
+            ManagerError::OAuthLoginFailed(t(TextId::Err_LoginOffline).to_string())
         }
-        other => ManagerError::SsoLoginFailed(tf(
+        other => ManagerError::OAuthLoginFailed(tf(
             TextId::Err_LoginFailedDetail,
             &[("error", &other.to_string())],
         )),

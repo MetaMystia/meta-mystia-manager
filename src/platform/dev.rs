@@ -126,7 +126,7 @@ pub const fn is_game_running() -> Result<bool> {
 
 /// 非 Windows 平台：不支持打开浏览器。
 pub fn open_url(_url: &str) -> Result<()> {
-    Err(ManagerError::SsoLoginFailed(
+    Err(ManagerError::OAuthLoginFailed(
         "非 Windows 平台不支持打开浏览器".to_string(),
     ))
 }
@@ -135,7 +135,7 @@ pub fn open_url(_url: &str) -> Result<()> {
 pub fn random_bytes(buffer: &mut [u8]) -> Result<()> {
     fs::File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(buffer))
-        .map_err(|e| ManagerError::SsoLoginFailed(format!("读取系统随机数失败：{e}")))
+        .map_err(|e| ManagerError::OAuthLoginFailed(format!("读取系统随机数失败：{e}")))
 }
 
 /// 计算 SHA-256；非 Windows 平台使用纯 Rust 实现。

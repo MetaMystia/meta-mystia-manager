@@ -2,7 +2,7 @@
 
 use crate::config::GAME_PROCESS_NAME;
 use crate::error::{ManagerError, Result};
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::platform::UPDATE_RESTART_ARG;
 
 use std::{
@@ -21,6 +21,7 @@ use windows_sys::Win32::{
     Foundation::{
         CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, INVALID_HANDLE_VALUE, NTSTATUS,
     },
+    Globalization::GetUserDefaultLocaleName,
     Security::{
         Cryptography::{
             BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALGORITHM,
@@ -40,7 +41,6 @@ use windows_sys::Win32::{
         },
         Threading::{CREATE_NO_WINDOW, CreateMutexW, GetCurrentProcess, OpenProcessToken},
     },
-    Globalization::GetUserDefaultLocaleName,
     UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
 };
 
@@ -320,7 +320,7 @@ pub fn open_url(url: &str) -> Result<()> {
     let code = result as isize;
 
     if code <= MAX_SHELL_EXECUTE_ERROR {
-        return Err(ManagerError::SsoLoginFailed(tf(
+        return Err(ManagerError::OAuthLoginFailed(tf(
             TextId::Err_OpenBrowserFailed,
             &[("code", &code.to_string())],
         )));
@@ -403,10 +403,9 @@ pub fn file_product_version(path: &Path) -> Option<String> {
 
 /// 用 CNG 的系统首选随机数发生器填充缓冲区。
 pub fn random_bytes(buffer: &mut [u8]) -> Result<()> {
-    let len = u32::try_from(buffer.len())
-        .map_err(|_| {
-            ManagerError::SsoLoginFailed(t(TextId::Err_RandomLengthTooLong).to_string())
-        })?;
+    let len = u32::try_from(buffer.len()).map_err(|_| {
+        ManagerError::OAuthLoginFailed(t(TextId::Err_RandomLengthTooLong).to_string())
+    })?;
 
     let status = unsafe {
         BCryptGenRandom(
@@ -417,7 +416,7 @@ pub fn random_bytes(buffer: &mut [u8]) -> Result<()> {
         )
     };
     if status != STATUS_SUCCESS {
-        return Err(ManagerError::SsoLoginFailed(tf(
+        return Err(ManagerError::OAuthLoginFailed(tf(
             TextId::Err_RandomGenerateFailed,
             &[("status", &format!("{status:#x}"))],
         )));
@@ -461,8 +460,7 @@ impl Sha256Hasher {
     }
 
     fn update(&mut self, data: &[u8]) -> StdResult<(), String> {
-        let len = u32::try_from(data.len())
-            .map_err(|_| t(TextId::Err_HashTooLong).to_string())?;
+        let len = u32::try_from(data.len()).map_err(|_| t(TextId::Err_HashTooLong).to_string())?;
 
         let status = unsafe { BCryptHashData(self.hash, data.as_ptr(), len, 0) };
         if status != STATUS_SUCCESS {
@@ -508,41 +506,40 @@ impl Drop for Sha256Hasher {
 
 /// 使用 Windows CNG 计算 SHA-256。
 pub fn sha256(data: &[u8]) -> Result<[u8; SHA256_LENGTH]> {
-    let mut hasher = Sha256Hasher::new().map_err(ManagerError::SsoLoginFailed)?;
-    hasher.update(data).map_err(ManagerError::SsoLoginFailed)?;
+    let mut hasher = Sha256Hasher::new().map_err(ManagerError::OAuthLoginFailed)?;
+    hasher
+        .update(data)
+        .map_err(ManagerError::OAuthLoginFailed)?;
 
-    hasher.finish().map_err(ManagerError::SsoLoginFailed)
+    hasher.finish().map_err(ManagerError::OAuthLoginFailed)
 }
 
 /// 分块读取文件并计算 SHA-256。
 pub fn sha256_file(path: &Path) -> Result<[u8; SHA256_LENGTH]> {
     const BUFFER_SIZE: usize = 1024 * 1024;
 
-    let mut file = fs::File::open(path)
-        .map_err(|e| {
+    let mut file = fs::File::open(path).map_err(|e| {
+        ManagerError::Other(tf(
+            TextId::Err_OpenFileFailed,
+            &[
+                ("path", &path.display().to_string()),
+                ("error", &e.to_string()),
+            ],
+        ))
+    })?;
+    let mut hasher = Sha256Hasher::new().map_err(ManagerError::Other)?;
+    let mut buffer = vec![0u8; BUFFER_SIZE];
+
+    loop {
+        let read = file.read(&mut buffer).map_err(|e| {
             ManagerError::Other(tf(
-                TextId::Err_OpenFileFailed,
+                TextId::Err_ReadFileFailed,
                 &[
                     ("path", &path.display().to_string()),
                     ("error", &e.to_string()),
                 ],
             ))
         })?;
-    let mut hasher = Sha256Hasher::new().map_err(ManagerError::Other)?;
-    let mut buffer = vec![0u8; BUFFER_SIZE];
-
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|e| {
-                ManagerError::Other(tf(
-                    TextId::Err_ReadFileFailed,
-                    &[
-                        ("path", &path.display().to_string()),
-                        ("error", &e.to_string()),
-                    ],
-                ))
-            })?;
         if read == 0 {
             break;
         }

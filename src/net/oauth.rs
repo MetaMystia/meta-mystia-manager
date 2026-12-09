@@ -1,36 +1,35 @@
-//! 东方夜雀食堂小助手 SSO 登录门禁。
+//! 东方夜雀食堂小助手 OAuth/OIDC 登录门禁。
 //!
 //! 只在交互式安装/升级前使用：先说明、再让用户确认，然后用系统浏览器完成授权，
-//! 最后用回调中的一次性 ticket 换取账号资料。会话只保存在当前进程内存里，退出即失效。
+//! 最后把回调中的一次性授权码交给下载服务换取本工具自己的下载会话。OAuth token
+//! 始终只由服务端持有和刷新，本工具不保存 access token 或 refresh token。
 
 mod crypto;
+mod discovery;
 mod exchange;
 mod loopback;
 mod pkce;
 
-use crate::error::Result;
+use crate::error::{ManagerError, Result};
 use crate::http::build_agent_with_timeouts;
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::net::remote_config;
 use crate::platform;
 use crate::telemetry;
 use crate::ui::{Ui, UiEvent};
 
-use percent_encoding::{NON_ALPHANUMERIC, percent_encode};
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use std::{
     sync::{Mutex, OnceLock, PoisonError},
     time::Duration,
 };
 
-// 客户端标识
-const SSO_CLIENT_ID: &str = "meta-mystia-manager";
-
-// 超时
 const AGENT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const AGENT_GLOBAL_TIMEOUT: Duration = Duration::from_secs(30);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(60);
+const OIDC_SCOPE: &str = "openid profile offline_access";
 
-/// 一次 SSO 登录会话（仅保存在内存中）。
+/// 一次登录会话（下载服务凭据仅保存在内存中）。
 #[derive(Clone)]
 pub struct AccountSession {
     /// 换下载密钥用的会话令牌，不写入诊断包
@@ -95,20 +94,25 @@ fn login(ui: &dyn Ui, config_url: &str) -> Result<bool> {
 
     let config = remote_config::get(ui, config_url)?;
 
-    if !ui.emit(UiEvent::SsoAskOpenBrowser)?.bool()? {
-        telemetry::report_event("Sso.Login.Cancelled", Some("declined"));
+    if !ui.emit(UiEvent::OAuthAskOpenBrowser)?.bool()? {
+        telemetry::report_event("OAuth.Login.Cancelled", Some("declined"));
         ui.emit(UiEvent::Message(t(TextId::Err_LoginCancelled)))?;
         return Ok(false);
     }
 
+    let authorization_endpoint =
+        discovery::fetch_authorization_endpoint(ui, &config.oauth.issuer_url)?;
     let server = loopback::CallbackServer::bind()?;
     let pkce = pkce::create_pkce_pair()?;
     let state = pkce::create_state()?;
+    let nonce = pkce::create_nonce()?;
     let redirect_uri = server.redirect_uri();
     let authorize_url = create_authorize_url(
-        &config.sso.authorize_origin,
+        &authorization_endpoint,
+        &config.oauth.client_id,
         &redirect_uri,
         &state,
+        &nonce,
         &pkce.code_challenge,
     );
 
@@ -121,35 +125,43 @@ fn login(ui: &dyn Ui, config_url: &str) -> Result<bool> {
     ui.emit(UiEvent::Message(t(TextId::Err_LoginWaiting)))?;
 
     let cancelled = || ui.is_download_cancelled();
-    let ticket = match server.wait_for_callback(&state, LOGIN_TIMEOUT, &cancelled)? {
-        loopback::CallbackOutcome::Authorized { ticket } => {
+    let code = match server.wait_for_callback(&state, LOGIN_TIMEOUT, &cancelled)? {
+        loopback::CallbackOutcome::Authorized { code } => {
             platform::focus_manager_window();
 
-            ticket
+            code
         }
         loopback::CallbackOutcome::Cancelled => {
-            telemetry::report_event("Sso.Login.Cancelled", Some("cancelled"));
+            telemetry::report_event("OAuth.Login.Cancelled", Some("cancelled"));
             ui.emit(UiEvent::Message(t(TextId::Err_LoginCancelled)))?;
             return Ok(false);
         }
+        loopback::CallbackOutcome::Failed { error } => {
+            telemetry::report_event("OAuth.Login.Failed", Some(&error));
+            return Err(ManagerError::OAuthLoginFailed(
+                t(TextId::Err_LoginInvalid).to_string(),
+            ));
+        }
         loopback::CallbackOutcome::TimedOut => {
-            telemetry::report_event("Sso.Login.Cancelled", Some("timeout"));
+            telemetry::report_event("OAuth.Login.Cancelled", Some("timeout"));
             ui.emit(UiEvent::Message(t(TextId::Err_LoginTimeout)))?;
             return Ok(false);
         }
     };
 
     let agent = build_agent_with_timeouts(
-        &config.sso.session_url,
+        &config.oauth.session_url,
         Some(AGENT_CONNECT_TIMEOUT),
         Some(AGENT_GLOBAL_TIMEOUT),
         Some(AGENT_GLOBAL_TIMEOUT),
     );
     let session = exchange::create_session(
         &agent,
-        &config.sso.session_url,
-        SSO_CLIENT_ID,
-        &ticket,
+        &config.oauth.session_url,
+        &config.oauth.client_id,
+        &code,
+        &redirect_uri,
+        &nonce,
         &pkce.code_verifier,
     )?;
     let session = AccountSession {
@@ -160,7 +172,7 @@ fn login(ui: &dyn Ui, config_url: &str) -> Result<bool> {
     };
 
     store_session(session.clone());
-    telemetry::report_event("Sso.Login.Success", Some(&session.user_id));
+    telemetry::report_event("OAuth.Login.Success", Some(&session.user_id));
     ui.emit(UiEvent::Message(&tf(
         TextId::Err_LoginAs,
         &[("name", &session.display_name())],
@@ -169,19 +181,39 @@ fn login(ui: &dyn Ui, config_url: &str) -> Result<bool> {
     Ok(true)
 }
 
+fn encode_query_value(value: &str) -> String {
+    utf8_percent_encode(value, NON_ALPHANUMERIC).to_string()
+}
+
 fn create_authorize_url(
-    authorize_origin: &str,
+    authorization_endpoint: &str,
+    client_id: &str,
     redirect_uri: &str,
     state: &str,
+    nonce: &str,
     code_challenge: &str,
 ) -> String {
-    let encoded_redirect_uri = percent_encode(redirect_uri.as_bytes(), NON_ALPHANUMERIC);
-    let origin = authorize_origin.trim_end_matches('/');
+    let separator = if authorization_endpoint.contains('?') {
+        '&'
+    } else {
+        '?'
+    };
 
     format!(
-        "{origin}/api/v1/sso/authorize?client_id={SSO_CLIENT_ID}\
-         &redirect_uri={encoded_redirect_uri}&state={state}&code_challenge={code_challenge}\
-         &code_challenge_method=S256"
+        "{authorization_endpoint}{separator}client_id={}\
+         &code_challenge={}\
+         &code_challenge_method=S256\
+         &nonce={}\
+         &redirect_uri={}\
+         &response_type=code\
+         &scope={}\
+         &state={}",
+        encode_query_value(client_id),
+        encode_query_value(code_challenge),
+        encode_query_value(nonce),
+        encode_query_value(redirect_uri),
+        encode_query_value(OIDC_SCOPE),
+        encode_query_value(state),
     )
 }
 

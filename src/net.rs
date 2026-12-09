@@ -1,10 +1,10 @@
 //! 下载、远端配置与登录。
 
 pub mod downloader;
+pub mod oauth;
 pub mod remote_config;
 pub mod response;
 pub mod retry;
-pub mod sso;
 
 pub use response::{
     JsonRequestError, check_response_status, fetch_json_with_retry_stopping_on_status,

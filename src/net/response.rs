@@ -1,7 +1,7 @@
 //! HTTP 响应校验、限速处理与重试。
 
 use crate::error::{ManagerError, Result};
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::net::retry::RetryConfig;
 use crate::telemetry::report_event;
 use crate::ui::{Ui, UiEvent};
@@ -137,7 +137,10 @@ pub fn rate_limit_error(resp: &Response<Body>, ui: &dyn Ui, op_desc: &str) -> Ma
     ManagerError::RateLimited(
         tf(
             TextId::Err_ScopeFailed,
-            &[("scope", op_desc), ("reason", t(TextId::Err_TooManyRequests))],
+            &[
+                ("scope", op_desc),
+                ("reason", t(TextId::Err_TooManyRequests)),
+            ],
         ),
         retry_after,
     )

@@ -1,11 +1,11 @@
 //! 本地回环回调服务。
 //!
-//! 只绑定本地回环 `127.0.0.1` 的临时端口，固定路径 `/sso/callback`，收到一次有效回调即结束。
-//! 回调可能是授权成功（带 `ticket` 与原始 `state`），
+//! 只绑定本地回环 `127.0.0.1` 的临时端口，固定路径 `/oauth/callback`，收到一次有效回调即结束。
+//! 回调可能是授权成功（带 `code` 与原始 `state`），
 //! 也可能是用户在授权页取消（带 `error=access_denied` 与原始 `state`）。
 
 use crate::error::{ManagerError, Result};
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 
 use percent_encoding::percent_decode_str;
 use std::{
@@ -17,7 +17,7 @@ use std::{
 
 // 回调路径
 /// 本地回调固定路径。
-pub const CALLBACK_PATH: &str = "/sso/callback";
+pub const CALLBACK_PATH: &str = "/oauth/callback";
 
 // 监听与读取限制
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(30);
@@ -26,10 +26,12 @@ const MAX_REQUEST_BYTES: usize = 8 * 1024;
 
 /// 一次登录回调的结果。
 pub enum CallbackOutcome {
-    /// 授权成功，附一次性 ticket
-    Authorized { ticket: String },
+    /// 授权成功，附一次性授权码
+    Authorized { code: String },
     /// 用户在授权页取消
     Cancelled,
+    /// 授权服务返回了非取消类错误
+    Failed { error: String },
     /// 等待超时
     TimedOut,
 }
@@ -37,10 +39,14 @@ pub enum CallbackOutcome {
 #[derive(Debug, PartialEq, Eq)]
 enum CallbackRequest {
     Authorized {
+        code: String,
         state: String,
-        ticket: String,
     },
     Cancelled {
+        state: Option<String>,
+    },
+    Failed {
+        error: String,
         state: Option<String>,
     },
     /// 不是回调路径（例如浏览器自动请求 favicon），忽略
@@ -57,30 +63,27 @@ pub struct CallbackServer {
 impl CallbackServer {
     /// 绑定 `127.0.0.1` 的临时端口并设为非阻塞。
     pub fn bind() -> Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))
-            .map_err(|e| {
-                ManagerError::SsoLoginFailed(tf(
-                    TextId::Err_LoopbackListenFailed,
-                    &[("error", &e.to_string())],
-                ))
-            })?;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| {
+            ManagerError::OAuthLoginFailed(tf(
+                TextId::Err_LoopbackListenFailed,
+                &[("error", &e.to_string())],
+            ))
+        })?;
         let port = listener
             .local_addr()
             .map_err(|e| {
-                ManagerError::SsoLoginFailed(tf(
+                ManagerError::OAuthLoginFailed(tf(
                     TextId::Err_LoopbackReadPortFailed,
                     &[("error", &e.to_string())],
                 ))
             })?
             .port();
-        listener
-            .set_nonblocking(true)
-            .map_err(|e| {
-                ManagerError::SsoLoginFailed(tf(
-                    TextId::Err_LoopbackSetOptionFailed,
-                    &[("error", &e.to_string())],
-                ))
-            })?;
+        listener.set_nonblocking(true).map_err(|e| {
+            ManagerError::OAuthLoginFailed(tf(
+                TextId::Err_LoopbackSetOptionFailed,
+                &[("error", &e.to_string())],
+            ))
+        })?;
 
         Ok(Self { listener, port })
     }
@@ -118,7 +121,7 @@ impl CallbackServer {
                     sleep(ACCEPT_POLL_INTERVAL);
                 }
                 Err(e) => {
-                    return Err(ManagerError::SsoLoginFailed(tf(
+                    return Err(ManagerError::OAuthLoginFailed(tf(
                         TextId::Err_LoopbackAcceptFailed,
                         &[("error", &e.to_string())],
                     )));
@@ -145,7 +148,7 @@ fn handle_connection(mut stream: TcpStream, expected_state: &str) -> Option<Call
     };
 
     match parse_request_target(&request_target) {
-        CallbackRequest::Authorized { state, ticket } => {
+        CallbackRequest::Authorized { code, state } => {
             if state != expected_state {
                 write_response(
                     &mut stream,
@@ -164,7 +167,7 @@ fn handle_connection(mut stream: TcpStream, expected_state: &str) -> Option<Call
                 t(TextId::Err_Page_DoneBody),
                 true,
             );
-            Some(CallbackOutcome::Authorized { ticket })
+            Some(CallbackOutcome::Authorized { code })
         }
         CallbackRequest::Cancelled { state } => {
             if state.as_deref() != Some(expected_state) {
@@ -186,6 +189,27 @@ fn handle_connection(mut stream: TcpStream, expected_state: &str) -> Option<Call
                 false,
             );
             Some(CallbackOutcome::Cancelled)
+        }
+        CallbackRequest::Failed { error, state } => {
+            if state.as_deref() != Some(expected_state) {
+                write_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    t(TextId::Err_Page_BadRequest),
+                    "",
+                    false,
+                );
+                return None;
+            }
+
+            write_response(
+                &mut stream,
+                "200 OK",
+                t(TextId::Err_Page_BadRequest),
+                t(TextId::Err_Page_UnreadableBody),
+                false,
+            );
+            Some(CallbackOutcome::Failed { error })
         }
         CallbackRequest::Ignored => {
             write_response(
@@ -245,7 +269,7 @@ fn parse_request_target(target: &str) -> CallbackRequest {
     }
 
     let mut error = None;
-    let mut ticket = None;
+    let mut code = None;
     let mut state = None;
 
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
@@ -259,18 +283,22 @@ fn parse_request_target(target: &str) -> CallbackRequest {
         match key.as_str() {
             "error" => error = Some(value),
             "state" => state = Some(value),
-            "ticket" => ticket = Some(value),
+            "code" => code = Some(value),
             _ => {}
         }
     }
 
-    if error.is_some() {
-        return CallbackRequest::Cancelled { state };
+    if let Some(error) = error {
+        return if error == "access_denied" {
+            CallbackRequest::Cancelled { state }
+        } else {
+            CallbackRequest::Failed { error, state }
+        };
     }
 
-    match (ticket, state) {
-        (Some(ticket), Some(state)) if !ticket.is_empty() && !state.is_empty() => {
-            CallbackRequest::Authorized { state, ticket }
+    match (code, state) {
+        (Some(code), Some(state)) if !code.is_empty() && !state.is_empty() => {
+            CallbackRequest::Authorized { code, state }
         }
         _ => CallbackRequest::Malformed,
     }

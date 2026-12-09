@@ -2,12 +2,12 @@
 
 use super::{
     DOWNLOAD_BUFFER_SIZE, Deserialize, Downloader, Instant, KEY_ATTEMPTS, ManagerError, Path,
-    PathBuf, Read, RemoteConfig, Result, Write, check_response_status, fs, io, remote_config,
-    report_event, sso,
+    PathBuf, Read, RemoteConfig, Result, Write, check_response_status, fs, io, oauth,
+    remote_config, report_event,
 };
 use crate::error::service_error_reason;
 use crate::format::format_bytes;
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::net::downloader::transfer::{
     ChunkReader, STALL_TIMEOUT, sleep_for_rate_limit, wait_while_paused,
 };
@@ -127,28 +127,30 @@ fn verify_digest(path: &Path, expected: &str, context: Option<md5::Context>) -> 
 
 impl Downloader<'_> {
     /// 用当前下载会话申请一次性密钥；`category` 为 `None` 表示扁平路径。
-    #[allow(clippy::too_many_lines, reason = "密钥申请流程：请求与各类错误分支集中处理")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "密钥申请流程：请求与各类错误分支集中处理"
+    )]
     fn request_download_key(
         &self,
         config: &RemoteConfig,
         category: Option<&str>,
         filename: &str,
     ) -> Result<DownloadKey> {
-        let token = sso::current_download_token().ok_or_else(|| {
-            ManagerError::SsoLoginFailed(t(TextId::Err_DownloadLoginRequired).to_string())
+        let token = oauth::current_download_token().ok_or_else(|| {
+            ManagerError::OAuthLoginFailed(t(TextId::Err_DownloadLoginRequired).to_string())
         })?;
 
         let request_body = serde_json::json!({
             "category": category,
             "filename": filename,
         });
-        let request_body = serde_json::to_string(&request_body)
-            .map_err(|e| {
-                ManagerError::Other(tf(
-                    TextId::Err_BuildDownloadRequestFailed,
-                    &[("error", &e.to_string())],
-                ))
-            })?;
+        let request_body = serde_json::to_string(&request_body).map_err(|e| {
+            ManagerError::Other(tf(
+                TextId::Err_BuildDownloadRequestFailed,
+                &[("error", &e.to_string())],
+            ))
+        })?;
 
         let response = self
             .metadata_agent(&config.download.keys_url)
@@ -168,15 +170,12 @@ impl Downloader<'_> {
             ));
         }
 
-        let text = response
-            .into_body()
-            .read_to_string()
-            .map_err(|e| {
-                ManagerError::NetworkError(tf(
-                    TextId::Err_ReadKeyResponseFailed,
-                    &[("error", &e.to_string())],
-                ))
-            })?;
+        let text = response.into_body().read_to_string().map_err(|e| {
+            ManagerError::NetworkError(tf(
+                TextId::Err_ReadKeyResponseFailed,
+                &[("error", &e.to_string())],
+            ))
+        })?;
         let envelope: DownloadKeyEnvelope = serde_json::from_str(&text).map_err(|e| {
             report_event(
                 "Download.Key.ParseFailed",
@@ -191,7 +190,7 @@ impl Downloader<'_> {
         if status != 200 {
             let code = envelope.error.unwrap_or_default();
             if code == "invalid-session" {
-                sso::clear_session();
+                oauth::clear_session();
             }
 
             report_event(
@@ -203,7 +202,8 @@ impl Downloader<'_> {
 
             let reason = service_error_reason(&code, status);
             let retryable = status >= 500
-                || code == "sso-unreachable"
+                || code == "oauth-unreachable"
+                || code == "oauth-unavailable"
                 || code
                     .strip_prefix("http-")
                     .and_then(|value| value.parse::<u16>().ok())
@@ -217,7 +217,10 @@ impl Downloader<'_> {
             } else {
                 Err(ManagerError::ServiceError(tf(
                     TextId::Err_ScopeFailed,
-                    &[("scope", t(TextId::Err_Op_DownloadFile)), ("reason", &reason)],
+                    &[
+                        ("scope", t(TextId::Err_Op_DownloadFile)),
+                        ("reason", &reason),
+                    ],
                 )))
             };
         }
@@ -265,7 +268,7 @@ impl Downloader<'_> {
     /// 410 表示密钥已消费或过期。
     fn try_download_keyed(
         &self,
-        ticket: &DownloadKey,
+        download_key: &DownloadKey,
         dest: &Path,
         slot: usize,
     ) -> StdResult<(), KeyedDownloadError> {
@@ -274,21 +277,25 @@ impl Downloader<'_> {
         }
 
         let part = part_path(dest);
-        let resume_from = resume_offset(&part, ticket.size);
+        let resume_from = resume_offset(&part, download_key.size);
         let filename = dest.file_name().map_or_else(
             || dest.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
 
-        if ticket.size > 0 && resume_from == ticket.size {
+        if download_key.size > 0 && resume_from == download_key.size {
             let id = self
                 .ui
-                .emit(UiEvent::DownloadStart(slot, &filename, Some(ticket.size)))
+                .emit(UiEvent::DownloadStart(
+                    slot,
+                    &filename,
+                    Some(download_key.size),
+                ))
                 .map_err(KeyedDownloadError::Failed)?
                 .download_id()
                 .map_err(KeyedDownloadError::Failed)?;
 
-            return match verify_digest(&part, &ticket.md5, None) {
+            return match verify_digest(&part, &download_key.md5, None) {
                 Ok(()) => self
                     .finish_download(&part, dest, id)
                     .map_err(KeyedDownloadError::Failed),
@@ -303,7 +310,7 @@ impl Downloader<'_> {
             };
         }
 
-        let mut request = self.agent_for(&ticket.url).get(&ticket.url);
+        let mut request = self.agent_for(&download_key.url).get(&download_key.url);
         if resume_from > 0 {
             request = request.header("Range", &format!("bytes={resume_from}-"));
         }
@@ -321,7 +328,8 @@ impl Downloader<'_> {
             report_event("Download.Range.Restart", Some(&dest.display().to_string()));
             return Err(KeyedDownloadError::Restart);
         }
-        if let Some(err) = check_response_status(&response, self.ui, t(TextId::Err_Op_DownloadFile)) {
+        if let Some(err) = check_response_status(&response, self.ui, t(TextId::Err_Op_DownloadFile))
+        {
             return Err(KeyedDownloadError::Failed(err));
         }
 
@@ -336,7 +344,7 @@ impl Downloader<'_> {
         } else {
             filename.clone()
         };
-        let remaining = ticket.size.saturating_sub(append_from);
+        let remaining = download_key.size.saturating_sub(append_from);
         let id = self
             .ui
             .emit(UiEvent::DownloadStart(slot, &label, Some(remaining)))
@@ -346,7 +354,7 @@ impl Downloader<'_> {
 
         let reader = response.into_body().into_reader();
 
-        match self.write_keyed_response(reader, dest, id, ticket, append_from) {
+        match self.write_keyed_response(reader, dest, id, download_key, append_from) {
             Ok(()) => Ok(()),
             Err(e) => {
                 // 失败时收尾进度条，避免留下卡住的下载行
@@ -370,7 +378,7 @@ impl Downloader<'_> {
         resp: R,
         dest: &Path,
         id: usize,
-        ticket: &DownloadKey,
+        download_key: &DownloadKey,
         append_from: u64,
     ) -> Result<()> {
         let part = part_path(dest);
@@ -458,7 +466,7 @@ impl Downloader<'_> {
                 return Err(ManagerError::UserCancelled);
             }
 
-            if let Some(rate_limit_bps) = ticket.rate_limit_bps {
+            if let Some(rate_limit_bps) = download_key.rate_limit_bps {
                 sleep_for_rate_limit(transferred, start.elapsed(), rate_limit_bps);
             }
         }
@@ -477,7 +485,7 @@ impl Downloader<'_> {
         })?;
         drop(file);
 
-        verify_digest(&part, &ticket.md5, hasher)?;
+        verify_digest(&part, &download_key.md5, hasher)?;
 
         self.finish_download(&part, dest, id)
     }
@@ -506,9 +514,9 @@ impl Downloader<'_> {
                     return Err(ManagerError::UserCancelled);
                 }
 
-                let ticket = self.request_download_key(&config, category, filename)?;
+                let download_key = self.request_download_key(&config, category, filename)?;
 
-                match self.try_download_keyed(&ticket, dest, slot) {
+                match self.try_download_keyed(&download_key, dest, slot) {
                     Ok(()) => return Ok(()),
                     Err(KeyedDownloadError::KeyExpired) => {
                         report_event(
@@ -520,9 +528,8 @@ impl Downloader<'_> {
                         );
                     }
                     Err(KeyedDownloadError::Restart) => {
-                        last_err = ManagerError::NetworkError(
-                            t(TextId::Err_ResumeInvalid).to_string(),
-                        );
+                        last_err =
+                            ManagerError::NetworkError(t(TextId::Err_ResumeInvalid).to_string());
                     }
                     Err(KeyedDownloadError::Failed(err)) => return Err(err),
                 }

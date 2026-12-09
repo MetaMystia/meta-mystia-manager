@@ -9,7 +9,7 @@ use crate::config::{
 use crate::format::format_bytes;
 use crate::fs::file_ops::glob_matches_by_filename;
 use crate::net::downloader::cached_version_info;
-use crate::net::sso;
+use crate::net::oauth;
 use crate::ops::toggle::doorstop_enabled;
 use crate::platform::{
     SystemReport, file_product_version, free_space, is_game_running, sha256_file,
@@ -616,7 +616,7 @@ fn summarize(names: &[String]) -> String {
 }
 
 fn account_line() -> String {
-    sso::current_account().map_or_else(
+    oauth::current_account().map_or_else(
         || "登录状态：未登录（或本次会话未登录）".to_string(),
         |account| format!("登录状态：已登录（账号 ID {}）", account.user_id),
     )

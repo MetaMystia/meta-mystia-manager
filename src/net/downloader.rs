@@ -3,10 +3,10 @@
 use crate::error::{ManagerError, Result};
 use crate::fs::file_ops::atomic_rename_or_copy;
 use crate::http::{build_download_agent, build_metadata_agent, host_key};
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
+use crate::net::oauth;
 use crate::net::remote_config::{self, RemoteConfig};
 use crate::net::retry::RetryConfig;
-use crate::net::sso;
 use crate::net::{
     JsonRequestError, check_response_status, fetch_json_with_retry_stopping_on_status,
     fetch_response_with_retry, with_retry,
@@ -276,11 +276,10 @@ impl<'a> Downloader<'a> {
                     }
                     Err(e) if matches!(e, ManagerError::UserCancelled) => return Err(e),
                     Err(e) => {
-                        self.ui
-                            .emit(UiEvent::DownloadSwitchToFallback(&tf(
-                                TextId::Err_FallbackGithubDownload,
-                                &[("error", &e.localized())],
-                            )))?;
+                        self.ui.emit(UiEvent::DownloadSwitchToFallback(&tf(
+                            TextId::Err_FallbackGithubDownload,
+                            &[("error", &e.localized())],
+                        )))?;
                         report_event("Download.Metamystia.Failed.GitHub", Some(&format!("{e}")));
                     }
                 },
@@ -555,7 +554,8 @@ impl<'a> Downloader<'a> {
                 ManagerError::NetworkError(msg)
             })?;
 
-        if let Some(err) = check_response_status(&response, self.ui, t(TextId::Err_Op_FetchVersionInfo))
+        if let Some(err) =
+            check_response_status(&response, self.ui, t(TextId::Err_Op_FetchVersionInfo))
         {
             let _ = self
                 .ui
@@ -563,15 +563,12 @@ impl<'a> Downloader<'a> {
             return Err(err);
         }
 
-        let text = response
-            .into_body()
-            .read_to_string()
-            .map_err(|e| {
-                ManagerError::NetworkError(tf(
-                    TextId::Err_ReadResponseFailed,
-                    &[("error", &e.to_string())],
-                ))
-            })?;
+        let text = response.into_body().read_to_string().map_err(|e| {
+            ManagerError::NetworkError(tf(
+                TextId::Err_ReadResponseFailed,
+                &[("error", &e.to_string())],
+            ))
+        })?;
 
         let mut vi: VersionInfo = serde_json::from_str(&text).map_err(|e| {
             let snippet: String = text.chars().take(200).collect();
@@ -620,7 +617,8 @@ impl<'a> Downloader<'a> {
                 ManagerError::NetworkError(msg)
             })?;
 
-        if let Some(err) = check_response_status(&response, self.ui, t(TextId::Err_Op_FetchDownloadLink))
+        if let Some(err) =
+            check_response_status(&response, self.ui, t(TextId::Err_Op_FetchDownloadLink))
         {
             let _ = self
                 .ui

@@ -729,8 +729,8 @@ impl Ui for GuiUi {
             UiEvent::ManagerPromptManualUpdate => {
                 self.manager_prompt_manual_update()?;
             }
-            UiEvent::SsoAskOpenBrowser => {
-                return Ok(UiReply::Bool(self.sso_ask_open_browser()?));
+            UiEvent::OAuthAskOpenBrowser => {
+                return Ok(UiReply::Bool(self.oauth_ask_open_browser()?));
             }
         }
 
@@ -952,10 +952,7 @@ impl GuiUi {
     }
 
     fn upgrade_dll_already_latest(&self) -> Result<()> {
-        self.log(tf(
-            TextId::Bridge_AlreadyLatest,
-            &[("name", "MetaMystia")],
-        ));
+        self.log(tf(TextId::Bridge_AlreadyLatest, &[("name", "MetaMystia")]));
         Ok(())
     }
 
@@ -1341,10 +1338,7 @@ impl GuiUi {
     }
 
     fn download_bepinex_primary_failed(&self, err: &str) -> Result<()> {
-        self.log(tf(
-            TextId::Bridge_BepInExPrimaryFailed,
-            &[("error", err)],
-        ));
+        self.log(tf(TextId::Bridge_BepInExPrimaryFailed, &[("error", err)]));
         Ok(())
     }
 
@@ -1381,7 +1375,10 @@ impl GuiUi {
     }
 
     fn network_rate_limited(&self, secs: u64) -> Result<()> {
-        self.log(tf(TextId::Bridge_RateLimited, &[("secs", &secs.to_string())]));
+        self.log(tf(
+            TextId::Bridge_RateLimited,
+            &[("secs", &secs.to_string())],
+        ));
         Ok(())
     }
 
@@ -1400,14 +1397,14 @@ impl GuiUi {
         Ok(())
     }
 
-    fn sso_ask_open_browser(&self) -> Result<bool> {
+    fn oauth_ask_open_browser(&self) -> Result<bool> {
         let confirmed = self.confirm(
             t(TextId::Bridge_LoginRequiredTitle),
             t(TextId::Bridge_LoginRequiredContent),
             t(TextId::Bridge_OpenBrowser),
             t(TextId::Button_Cancel),
         );
-        report_event("UI.Sso.OpenBrowser.Confirm", Some(yes_no(confirmed)));
+        report_event("UI.OAuth.OpenBrowser.Confirm", Some(yes_no(confirmed)));
 
         if confirmed {
             self.stage(Stage::Login);

@@ -6,10 +6,10 @@
 use crate::diagnostics::export;
 use crate::env::check_game_running_cached;
 use crate::error::{ManagerError, Result};
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::mode::{OperationMode, UninstallMode};
 use crate::net::downloader::Downloader;
-use crate::net::sso::ensure_logged_in;
+use crate::net::oauth::ensure_logged_in;
 use crate::ops::installer::Installer;
 use crate::ops::rollback;
 use crate::ops::self_update::run_self_update;

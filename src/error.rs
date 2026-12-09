@@ -1,6 +1,6 @@
 //! 统一错误类型与服务端错误文案。
 
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 
 use std::io;
 use thiserror::Error;
@@ -65,9 +65,9 @@ pub enum ManagerError {
     #[error("下载速度过慢：{0}")]
     SlowDownload(String),
 
-    /// SSO 登录失败，附原因
+    /// OAuth/OIDC 登录失败，附原因
     #[error("{0}")]
-    SsoLoginFailed(String),
+    OAuthLoginFailed(String),
 
     /// 卸载过程未完成，附原因
     #[error("卸载未完成：{0}")]
@@ -90,16 +90,14 @@ impl ManagerError {
             Self::HttpError(message)
             | Self::RateLimited(message, _)
             | Self::ServiceError(message)
-            | Self::SsoLoginFailed(message) => message.clone(),
+            | Self::OAuthLoginFailed(message) => message.clone(),
             Self::InvalidVersionInfo => t(TextId::Err_InvalidVersion).to_string(),
             Self::Io(error) => tf(TextId::Err_Io, &[("error", &error.to_string())]),
             Self::NetworkError(detail) => tf(TextId::Err_Network, &[("error", detail)]),
             Self::Other(detail) => tf(TextId::Err_Other, &[("error", detail)]),
             Self::PermissionDenied(detail) => tf(TextId::Err_Permission, &[("error", detail)]),
             #[cfg(windows)]
-            Self::ProcessListError(detail) => {
-                tf(TextId::Err_ProcessList, &[("error", detail)])
-            }
+            Self::ProcessListError(detail) => tf(TextId::Err_ProcessList, &[("error", detail)]),
             Self::SlowDownload(detail) => tf(TextId::Err_SlowDownload, &[("error", detail)]),
             Self::UninstallIncomplete(detail) => {
                 tf(TextId::Err_UninstallIncomplete, &[("error", detail)])
@@ -131,7 +129,10 @@ impl ManagerError {
 pub fn service_error(scope: &str, code: &str, status: u16) -> ManagerError {
     ManagerError::ServiceError(tf(
         TextId::Err_ScopeFailed,
-        &[("scope", scope), ("reason", &service_error_reason(code, status))],
+        &[
+            ("scope", scope),
+            ("reason", &service_error_reason(code, status)),
+        ],
     ))
 }
 
@@ -143,18 +144,23 @@ pub fn service_error_reason(code: &str, status: u16) -> String {
         .and_then(|value| value.parse::<u16>().ok());
 
     match code {
-        "" if status >= 500 => {
-            tf(TextId::Err_ServerUnavailable, &[("status", &status.to_string())])
-        }
+        "" if status >= 500 => tf(
+            TextId::Err_ServerUnavailable,
+            &[("status", &status.to_string())],
+        ),
         "" => tf(TextId::Err_ServerHttp, &[("status", &status.to_string())]),
         "client-disabled" => t(TextId::Err_ClientDisabled).to_string(),
         "feature-disabled" => t(TextId::Err_FeatureDisabled).to_string(),
         "internal-error" => t(TextId::Err_ServerInternal).to_string(),
         "invalid-client" | "unknown-client" => t(TextId::Err_ClientInvalid).to_string(),
         "invalid-request" => t(TextId::Err_RequestInvalid).to_string(),
-        "invalid-ticket" | "invalid-session" => t(TextId::Err_TicketInvalid).to_string(),
+        "invalid-authorization" | "invalid-session" => {
+            t(TextId::Err_AuthorizationInvalid).to_string()
+        }
         "not-found" => t(TextId::Err_FileNotFound).to_string(),
-        "sso-unreachable" => t(TextId::Err_SsoUnreachable).to_string(),
+        "oauth-unreachable" | "oauth-unavailable" | "oidc-unreachable" => {
+            t(TextId::Err_OAuthUnreachable).to_string()
+        }
         "too-many-keys" => t(TextId::Err_TooManyKeys).to_string(),
         "too-many-requests" => t(TextId::Err_TooManyRequests).to_string(),
         "user-blocked" => t(TextId::Err_UserBlocked).to_string(),
@@ -167,12 +173,10 @@ pub fn service_error_reason(code: &str, status: u16) -> String {
         _ if http_status.is_some_and(|status| status == 401 || status == 403) => {
             t(TextId::Err_LoginInvalid).to_string()
         }
-        _ if http_status.is_some() => {
-            tf(
-                TextId::Err_ServerHttp,
-                &[("status", &http_status.unwrap_or_default().to_string())],
-            )
-        }
+        _ if http_status.is_some() => tf(
+            TextId::Err_ServerHttp,
+            &[("status", &http_status.unwrap_or_default().to_string())],
+        ),
         _ if code.contains(char::is_whitespace) || !code.is_ascii() => code.to_string(),
         other => tf(TextId::Err_ServerOther, &[("other", other)]),
     }
@@ -181,7 +185,10 @@ pub fn service_error_reason(code: &str, status: u16) -> String {
 impl From<ureq::Error> for ManagerError {
     /// 传输层错误；4xx/5xx 由 `net::check_response_status` 处理，不会走到这里。
     fn from(err: ureq::Error) -> Self {
-        Self::NetworkError(tf(TextId::Err_RequestFailed, &[("error", &err.to_string())]))
+        Self::NetworkError(tf(
+            TextId::Err_RequestFailed,
+            &[("error", &err.to_string())],
+        ))
     }
 }
 

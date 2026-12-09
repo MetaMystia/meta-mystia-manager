@@ -1,7 +1,7 @@
 //! PKCE 参数生成。
 
 use crate::error::Result;
-use crate::net::sso::crypto::{base64url_encode, random_bytes, sha256};
+use crate::net::oauth::crypto::{base64url_encode, random_bytes, sha256};
 
 const TOKEN_BYTE_LENGTH: usize = 32;
 
@@ -26,6 +26,11 @@ pub fn create_pkce_pair() -> Result<PkcePair> {
 
 /// 生成防 CSRF 的随机 state。
 pub fn create_state() -> Result<String> {
+    create_random_token(TOKEN_BYTE_LENGTH)
+}
+
+/// 生成 OIDC nonce，用于校验授权码交换返回的 ID Token。
+pub fn create_nonce() -> Result<String> {
     create_random_token(TOKEN_BYTE_LENGTH)
 }
 

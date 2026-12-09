@@ -4,7 +4,7 @@
 //! 需要用户拍板的事件通过 [`UiReply`] 回传结果。下载期间的高频状态查询不走事件通道。
 
 use crate::error::{ManagerError, Result};
-use crate::i18n::{t, TextId};
+use crate::i18n::{TextId, t};
 use crate::mode::UninstallMode;
 use crate::version::VersionInfo;
 
@@ -132,7 +132,7 @@ pub enum UiEvent<'a> {
     ManagerUpdateFailed(&'a str),
     ManagerPromptManualUpdate,
 
-    SsoAskOpenBrowser,
+    OAuthAskOpenBrowser,
 }
 
 /// 单个下载任务的最终结果。

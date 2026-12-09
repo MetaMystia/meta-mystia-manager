@@ -1,4 +1,4 @@
-//! SSO 需要的密码学原语。
+//! OAuth/OIDC 登录需要的密码学原语。
 //!
 //! 随机数与 SHA-256 由平台层提供：Windows 使用 CNG，非 Windows 平台使用系统随机数与纯 Rust 实现。
 

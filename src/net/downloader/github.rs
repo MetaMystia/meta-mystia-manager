@@ -4,7 +4,7 @@ use super::{
     Downloader, JsonRequestError, ManagerError, Result, RetryConfig, VersionInfo,
     fetch_json_with_retry_stopping_on_status, report_event,
 };
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::ui::UiEvent;
 
 use std::{
@@ -68,10 +68,7 @@ impl Downloader<'_> {
     }
 
     fn github_release_not_found_error() -> ManagerError {
-        ManagerError::NetworkError(tf(
-            TextId::Err_GithubHttpError,
-            &[("status", "404")],
-        ))
+        ManagerError::NetworkError(tf(TextId::Err_GithubHttpError, &[("status", "404")]))
     }
 
     fn fetch_github_release_json_from_url(
