@@ -6,7 +6,7 @@ use crate::config::TEMP_DIR_NAME;
 use crate::error::{ManagerError, Result};
 use crate::fs::extractor::Extractor;
 use crate::fs::file_ops::atomic_rename_or_copy;
-use crate::i18n::{tf, TextId};
+use crate::i18n::{TextId, tf};
 use crate::telemetry::report_event;
 
 use serde::{Deserialize, Serialize};
@@ -181,13 +181,12 @@ impl Rollback {
             removed: self.removed.clone(),
             renamed: self.renamed.clone(),
         };
-        let text = serde_json::to_vec_pretty(&journal)
-            .map_err(|e| {
-                ManagerError::Other(tf(
-                    TextId::Err_JournalWriteSimple,
-                    &[("error", &e.to_string())],
-                ))
-            })?;
+        let text = serde_json::to_vec_pretty(&journal).map_err(|e| {
+            ManagerError::Other(tf(
+                TextId::Err_JournalWriteSimple,
+                &[("error", &e.to_string())],
+            ))
+        })?;
 
         fs::create_dir_all(&self.backup_dir).map_err(|e| {
             ManagerError::from(io::Error::new(

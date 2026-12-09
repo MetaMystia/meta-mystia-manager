@@ -11,7 +11,7 @@ use crate::fs::file_ops::{
     glob_matches_by_filename, glob_matches_filtered, next_backup_path,
 };
 use crate::fs::temp_dir::create_temp_dir_with_guard;
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::net::downloader::{DownloadJob, Downloader};
 use crate::ops::installer::update_bepinex_config;
 use crate::ops::preflight::run;
@@ -309,7 +309,10 @@ impl<'a> Upgrader<'a> {
         let (temp_dir, _temp_guard) = create_temp_dir_with_guard(&self.game_root).map_err(|e| {
             ManagerError::from(io::Error::new(
                 e.kind(),
-                tf(TextId::Log_TempDirCreateFailed, &[("error", &e.to_string())]),
+                tf(
+                    TextId::Log_TempDirCreateFailed,
+                    &[("error", &e.to_string())],
+                ),
             ))
         })?;
 

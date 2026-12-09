@@ -3,7 +3,7 @@
 use crate::error::{ManagerError, Result};
 use crate::format::format_bytes;
 use crate::http::{build_agent_with_timeouts, host_key};
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::net::remote_config;
 use crate::platform::free_space;
 use crate::telemetry::report_event;
@@ -64,7 +64,10 @@ fn check_endpoints(ui: &dyn Ui, config_url: &str) -> Result<()> {
     let config = remote_config::get(ui, config_url)?;
     let mut endpoints: Vec<(&str, &str)> = Vec::new();
     if let Some(self_update) = &config.self_update {
-        endpoints.push((t(TextId::Log_Endpoint_FileService), self_update.entry_url.as_str()));
+        endpoints.push((
+            t(TextId::Log_Endpoint_FileService),
+            self_update.entry_url.as_str(),
+        ));
     }
     if let Some(sources) = &config.sources {
         endpoints.push((

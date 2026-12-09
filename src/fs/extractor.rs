@@ -2,7 +2,7 @@
 
 use crate::error::{ManagerError, Result};
 use crate::fs::file_ops::atomic_rename_or_copy;
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::platform::is_fs_dry_run;
 use crate::telemetry::report_event;
 
@@ -97,13 +97,9 @@ impl Extractor {
                 ),
             ))
         })?;
-        let mut archive = ZipArchive::new(file)
-            .map_err(|e| {
-                ManagerError::ExtractFailed(tf(
-                    TextId::Err_ReadZipFailed,
-                    &[("error", &e.to_string())],
-                ))
-            })?;
+        let mut archive = ZipArchive::new(file).map_err(|e| {
+            ManagerError::ExtractFailed(tf(TextId::Err_ReadZipFailed, &[("error", &e.to_string())]))
+        })?;
         let mut entries = Vec::new();
 
         for i in 0..archive.len() {
@@ -191,7 +187,7 @@ impl Extractor {
                 );
                 return Err(ManagerError::ExtractFailed(tf(
                     TextId::Err_UnsafeZipPath,
-                    &[("path", &format!("index {i}") )],
+                    &[("path", &format!("index {i}"))],
                 )));
             };
 
@@ -227,13 +223,13 @@ impl Extractor {
                 fs::create_dir_all(&outpath).map_err(|e| {
                     ManagerError::from(io::Error::new(
                         e.kind(),
-                    tf(
-                        TextId::Err_CreateDirFailed,
-                        &[
-                            ("path", &outpath.display().to_string()),
-                            ("error", &e.to_string()),
-                        ],
-                    ),
+                        tf(
+                            TextId::Err_CreateDirFailed,
+                            &[
+                                ("path", &outpath.display().to_string()),
+                                ("error", &e.to_string()),
+                            ],
+                        ),
                     ))
                 })?;
             } else {
@@ -349,14 +345,12 @@ impl Extractor {
             })?;
         }
 
-        let filename = zip_path
-            .file_name()
-            .ok_or_else(|| {
-                ManagerError::Other(tf(
-                    TextId::Err_InvalidFileName,
-                    &[("path", &zip_path.display().to_string())],
-                ))
-            })?;
+        let filename = zip_path.file_name().ok_or_else(|| {
+            ManagerError::Other(tf(
+                TextId::Err_InvalidFileName,
+                &[("path", &zip_path.display().to_string())],
+            ))
+        })?;
         let dest = resourceex_dir.join(filename);
 
         report_event(

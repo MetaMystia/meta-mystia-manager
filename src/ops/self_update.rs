@@ -4,7 +4,7 @@
 use crate::error::ManagerError;
 use crate::error::Result;
 use crate::fs::temp_dir::create_temp_dir_with_guard;
-use crate::i18n::{tf, TextId};
+use crate::i18n::{TextId, tf};
 use crate::net::downloader::Downloader;
 #[cfg(windows)]
 use crate::platform::{UPDATE_RESTART_ARG, suppress_console_window};

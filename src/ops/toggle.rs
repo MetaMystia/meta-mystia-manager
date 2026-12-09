@@ -6,7 +6,7 @@ use crate::config::{
 };
 use crate::error::{ManagerError, Result};
 use crate::fs::file_ops::{atomic_rename_or_copy, glob_matches_by_filename};
-use crate::i18n::{tf, TextId};
+use crate::i18n::{TextId, tf};
 use crate::ops::installer::{read_ini_value, set_ini_value};
 use crate::version::VersionInfo;
 
@@ -122,14 +122,12 @@ pub fn set_component_enabled(
             return Ok(false);
         };
 
-        let relative = source
-            .strip_prefix(&root)
-            .map_err(|_| {
-                ManagerError::Other(tf(
-                    TextId::Err_InvalidDisabledPath,
-                    &[("path", &source.display().to_string())],
-                ))
-            })?;
+        let relative = source.strip_prefix(&root).map_err(|_| {
+            ManagerError::Other(tf(
+                TextId::Err_InvalidDisabledPath,
+                &[("path", &source.display().to_string())],
+            ))
+        })?;
         let destination = game_root.join(relative);
 
         if destination.exists() {
@@ -152,14 +150,12 @@ pub fn set_component_enabled(
         return Ok(false);
     };
 
-    let relative = source
-        .strip_prefix(game_root)
-        .map_err(|_| {
-            ManagerError::Other(tf(
-                TextId::Err_InvalidComponentPath,
-                &[("path", &source.display().to_string())],
-            ))
-        })?;
+    let relative = source.strip_prefix(game_root).map_err(|_| {
+        ManagerError::Other(tf(
+            TextId::Err_InvalidComponentPath,
+            &[("path", &source.display().to_string())],
+        ))
+    })?;
     let destination = root.join(relative);
 
     if destination.exists() {

@@ -4,7 +4,7 @@ use super::ensure_game_not_running_for_path;
 use crate::error::ManagerError;
 use crate::platform::is_fs_dry_run;
 
-use crate::i18n::{tf, TextId};
+use crate::i18n::{TextId, tf};
 
 use std::{
     fs, io,

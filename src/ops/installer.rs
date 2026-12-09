@@ -11,7 +11,7 @@ use crate::fs::file_ops::{
     run_deletion,
 };
 use crate::fs::temp_dir::create_temp_dir_with_guard;
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 use crate::mode::UninstallMode;
 use crate::net::downloader::{DownloadJob, Downloader};
 use crate::ops::preflight::run;
@@ -149,7 +149,10 @@ impl<'a> Installer<'a> {
         let (temp_dir, _temp_guard) = create_temp_dir_with_guard(&self.game_root).map_err(|e| {
             ManagerError::from(io::Error::new(
                 e.kind(),
-                tf(TextId::Log_TempDirCreateFailed, &[("error", &e.to_string())]),
+                tf(
+                    TextId::Log_TempDirCreateFailed,
+                    &[("error", &e.to_string())],
+                ),
             ))
         })?;
 
@@ -259,14 +262,22 @@ impl<'a> Installer<'a> {
         }
         let exclusions = exclusions.as_slice();
         let dll_destination = dll_path.file_name().map_or_else(
-            || Err(ManagerError::Other(t(TextId::Log_InvalidDllName).to_string())),
+            || {
+                Err(ManagerError::Other(
+                    t(TextId::Log_InvalidDllName).to_string(),
+                ))
+            },
             |name| Ok(bepinex_dir.join("plugins").join(name)),
         )?;
         let resourceex_destination = resourceex_path
             .as_ref()
             .map(|path| {
                 path.file_name().map_or_else(
-                    || Err(ManagerError::Other(t(TextId::Log_InvalidZipName).to_string())),
+                    || {
+                        Err(ManagerError::Other(
+                            t(TextId::Log_InvalidZipName).to_string(),
+                        ))
+                    },
                     |name| Ok(self.game_root.join("ResourceEx").join(name)),
                 )
             })
@@ -530,13 +541,13 @@ pub fn update_bepinex_config(
     fs::write(&tmp_path, text.as_bytes()).map_err(|e| {
         ManagerError::from(io::Error::new(
             e.kind(),
-                tf(
-                    TextId::Err_ConfigTempWriteFailed,
-                    &[
-                        ("path", &tmp_path.display().to_string()),
-                        ("error", &e.to_string()),
-                    ],
-                ),
+            tf(
+                TextId::Err_ConfigTempWriteFailed,
+                &[
+                    ("path", &tmp_path.display().to_string()),
+                    ("error", &e.to_string()),
+                ],
+            ),
         ))
     })?;
 

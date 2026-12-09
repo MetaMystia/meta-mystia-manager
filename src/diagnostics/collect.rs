@@ -3,7 +3,7 @@
 use super::{Body, Collector, display_name, system_time_label};
 use crate::config::{GAME_EXECUTABLE, TEMP_DIR_NAME};
 use crate::format::format_bytes;
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 
 use std::{
     cmp::Reverse,
@@ -501,7 +501,10 @@ fn collect_wer_reports(local: &Path, collector: &mut Collector) {
         collector.add_file(
             report,
             archive_name,
-            &tf(TextId::Diag_Item_WerReport, &[("name", &display_name(path))]),
+            &tf(
+                TextId::Diag_Item_WerReport,
+                &[("name", &display_name(path))],
+            ),
             Body::Copy,
         );
     }

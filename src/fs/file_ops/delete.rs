@@ -2,7 +2,7 @@
 
 use super::{ensure_game_not_running_for_path, ensure_owner_writable};
 use crate::error::ManagerError;
-use crate::i18n::{tf, TextId};
+use crate::i18n::{TextId, tf};
 use crate::platform::is_fs_dry_run;
 use crate::telemetry::report_event;
 use crate::ui::{Ui, UiEvent};
@@ -305,7 +305,11 @@ pub fn run_deletion(files: &[PathBuf], ui: &dyn Ui) -> Vec<DeletionResult> {
 }
 
 fn delete_file(path: &Path) -> DeletionResult {
-    delete_path(path, |path| fs::remove_file(path), TextId::Err_DeleteRemainsFile)
+    delete_path(
+        path,
+        |path| fs::remove_file(path),
+        TextId::Err_DeleteRemainsFile,
+    )
 }
 
 fn delete_directory(path: &Path) -> DeletionResult {

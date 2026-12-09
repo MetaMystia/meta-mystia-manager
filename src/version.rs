@@ -2,7 +2,7 @@
 
 use crate::config::BEPINEX_CORE_DLL;
 use crate::error::{ManagerError, Result};
-use crate::i18n::{tf, TextId};
+use crate::i18n::{TextId, tf};
 use crate::platform::file_product_version;
 use crate::telemetry::report_event;
 

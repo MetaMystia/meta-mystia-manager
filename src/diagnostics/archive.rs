@@ -2,7 +2,7 @@
 
 use super::{Body, Entry, format_timestamp};
 use crate::error::{ManagerError, Result};
-use crate::i18n::{t, tf, TextId};
+use crate::i18n::{TextId, t, tf};
 
 use std::{
     env, fs,
@@ -59,34 +59,44 @@ pub(super) fn write_archive(path: &Path, info: &str, entries: &[Entry]) -> Resul
     let mut zip = ZipWriter::new(file);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-    zip.start_file("manager-info.txt", options)
-        .map_err(|e| {
-            ManagerError::Other(tf(TextId::Err_DiagWriteFailed, &[("error", &e.to_string())]))
-        })?;
-    zip.write_all(info.as_bytes())
-        .map_err(|e| {
-            ManagerError::Other(tf(TextId::Err_DiagWriteFailed, &[("error", &e.to_string())]))
-        })?;
+    zip.start_file("manager-info.txt", options).map_err(|e| {
+        ManagerError::Other(tf(
+            TextId::Err_DiagWriteFailed,
+            &[("error", &e.to_string())],
+        ))
+    })?;
+    zip.write_all(info.as_bytes()).map_err(|e| {
+        ManagerError::Other(tf(
+            TextId::Err_DiagWriteFailed,
+            &[("error", &e.to_string())],
+        ))
+    })?;
 
     for entry in entries {
         let Ok(mut source) = fs::File::open(&entry.source) else {
             continue;
         };
 
-        zip.start_file(&entry.archive_name, options)
-            .map_err(|e| {
-                ManagerError::Other(tf(TextId::Err_DiagWriteFailed, &[("error", &e.to_string())]))
-            })?;
-        write_entry(&mut zip, &mut source, &entry.body)
-            .map_err(|e| {
-                ManagerError::Other(tf(TextId::Err_DiagWriteFailed, &[("error", &e.to_string())]))
-            })?;
+        zip.start_file(&entry.archive_name, options).map_err(|e| {
+            ManagerError::Other(tf(
+                TextId::Err_DiagWriteFailed,
+                &[("error", &e.to_string())],
+            ))
+        })?;
+        write_entry(&mut zip, &mut source, &entry.body).map_err(|e| {
+            ManagerError::Other(tf(
+                TextId::Err_DiagWriteFailed,
+                &[("error", &e.to_string())],
+            ))
+        })?;
     }
 
-    zip.finish()
-        .map_err(|e| {
-            ManagerError::Other(tf(TextId::Err_DiagFinishFailed, &[("error", &e.to_string())]))
-        })?;
+    zip.finish().map_err(|e| {
+        ManagerError::Other(tf(
+            TextId::Err_DiagFinishFailed,
+            &[("error", &e.to_string())],
+        ))
+    })?;
 
     Ok(())
 }

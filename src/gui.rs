@@ -849,11 +849,7 @@ fn manage_version_label(
     label
 }
 
-fn manage_status_label(
-    installed: bool,
-    applied_disabled: bool,
-    pending: bool,
-) -> &'static str {
+fn manage_status_label(installed: bool, applied_disabled: bool, pending: bool) -> &'static str {
     match (installed, applied_disabled, pending) {
         (false, _, _) => t(TextId::Manage_Status_NotInstalled),
         (true, _, true) if applied_disabled => t(TextId::Manage_Status_EnablePending),
@@ -1533,9 +1529,7 @@ unsafe fn build_children(hwnd: HWND) -> Box<State> {
         .collect();
     let title_max_width = widest(title_font, &title_texts);
     let width = s(WINDOW_WIDTH)
-        .max(
-            margin + title_max_width + gap + logo_size + margin,
-        )
+        .max(margin + title_max_width + gap + logo_size + margin)
         .max(margin + uid_width + s(40) + label_width + s(2) + link_width + margin);
     let content = width - margin * 2;
     let mut secondary = Vec::new();
@@ -1997,7 +1991,10 @@ unsafe fn build_children(hwnd: HWND) -> Box<State> {
 
     let mut page_uninstall = Vec::new();
     let mut uninstall_radios = [ptr::null_mut(); 2];
-    let uninstall_labels = [t(TextId::Uninstall_LightTitle), t(TextId::Uninstall_FullTitle)];
+    let uninstall_labels = [
+        t(TextId::Uninstall_LightTitle),
+        t(TextId::Uninstall_FullTitle),
+    ];
     let uninstall_ids = [ID_UNINSTALL_LIGHT, ID_UNINSTALL_FULL];
     let uninstall_notes = [
         t(TextId::Uninstall_LightNote),
@@ -2125,7 +2122,8 @@ unsafe fn build_children(hwnd: HWND) -> Box<State> {
         ID_MANAGE_TOGGLE_RES,
     ];
 
-    let manage_toggle_width = button_width(font, &[t(TextId::Manage_Disable), t(TextId::Manage_Enable)]);
+    let manage_toggle_width =
+        button_width(font, &[t(TextId::Manage_Disable), t(TextId::Manage_Enable)]);
     let manage_name_width = widest(font, &manage_names) + s(16);
     // 状态列按当前语言最长的状态文案预留，避免「将禁用」这类较长文字被裁剪
     let manage_status_width = widest(
@@ -2141,9 +2139,14 @@ unsafe fn build_children(hwnd: HWND) -> Box<State> {
     .max(s(72))
         + s(6);
     let manage_version_x = margin + manage_name_width;
-    let manage_version_width =
-        (width - margin - manage_toggle_width - gap - manage_version_x - manage_status_width - s(48))
-            .max(s(80));
+    let manage_version_width = (width
+        - margin
+        - manage_toggle_width
+        - gap
+        - manage_version_x
+        - manage_status_width
+        - s(48))
+    .max(s(80));
 
     let mut manage_labels = [ptr::null_mut(); 3];
     for i in 0..3 {
@@ -2923,10 +2926,9 @@ unsafe fn finish_values(state: &State) -> [String; 3] {
     let checked =
         |index: usize| SendMessageW(state.component_checks[index], BM_GETCHECK, 0, 0) == 1;
     let prefetched = state.prefetched.as_ref();
-    let latest =
-        |pick: fn(&RemoteInfo) -> String| {
-            prefetched.map_or_else(|| t(TextId::Value_Unknown).to_string(), pick)
-        };
+    let latest = |pick: fn(&RemoteInfo) -> String| {
+        prefetched.map_or_else(|| t(TextId::Value_Unknown).to_string(), pick)
+    };
 
     [
         if checked(0) {
@@ -3255,7 +3257,10 @@ unsafe fn show_page_nav(state: &State, kind: usize, step: usize) {
 ///
 /// 控件创建时的宽度按当时语言测得，切换语言后必须重排，否则文字会被裁剪；
 /// 各页控件即使隐藏也一并重排，避免切回该页时才暴露旧尺寸。
-#[allow(clippy::too_many_lines, reason = "一次性重排各页文字相关控件，集中便于对照布局")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "一次性重排各页文字相关控件，集中便于对照布局"
+)]
 unsafe fn relayout_text_controls(state: &mut State) {
     let margin = s(MARGIN);
     let gap = s(8);
@@ -3341,7 +3346,14 @@ unsafe fn relayout_text_controls(state: &mut State) {
     let version_width = (state.width - margin - history_width - gap - version_x).max(s(80));
     for index in 0..3 {
         let row = s(92) + s(30) * index as i32;
-        MoveWindow(state.component_checks[index], margin, row, check_width, s(22), 1);
+        MoveWindow(
+            state.component_checks[index],
+            margin,
+            row,
+            check_width,
+            s(22),
+            1,
+        );
         MoveWindow(
             state.component_version_controls[index],
             version_x,
@@ -3387,15 +3399,14 @@ unsafe fn relayout_text_controls(state: &mut State) {
     .max(s(72))
         + s(6);
     let manage_version_x = margin + manage_name_width;
-    let manage_version_width =
-        (state.width
-            - margin
-            - manage_toggle_width
-            - gap
-            - manage_version_x
-            - manage_status_width
-            - s(48))
-        .max(s(80));
+    let manage_version_width = (state.width
+        - margin
+        - manage_toggle_width
+        - gap
+        - manage_version_x
+        - manage_status_width
+        - s(48))
+    .max(s(80));
     for index in 0..3 {
         let row = s(92) + s(30) * index as i32;
         MoveWindow(
@@ -3647,10 +3658,7 @@ unsafe fn fail_progress(hwnd: HWND, state: &mut State, message: &str) {
     state.phase = 0;
 
     SetWindowTextW(state.install_hint, wide(message).as_ptr());
-    append_log(
-        state,
-        &tf(TextId::Error_Log, &[("message", message)]),
-    );
+    append_log(state, &tf(TextId::Error_Log, &[("message", message)]));
 
     SetWindowTextW(state.next, wide(t(TextId::Button_RetryBig)).as_ptr());
     SetWindowTextW(state.cancel, wide(t(TextId::Button_Cancel)).as_ptr());
@@ -3891,10 +3899,7 @@ unsafe fn apply_event(hwnd: HWND, state: &mut State, event: Event) {
             match next_stage {
                 Stage::Cleanup => {
                     state.phase = 1;
-                    SetWindowTextW(
-                        state.install_hint,
-                        wide(t(TextId::OpHint_Cleanup)).as_ptr(),
-                    );
+                    SetWindowTextW(state.install_hint, wide(t(TextId::OpHint_Cleanup)).as_ptr());
                     EnableWindow(state.cancel, 0);
                     set_close_enabled(hwnd, false);
                 }
@@ -3916,10 +3921,7 @@ unsafe fn apply_event(hwnd: HWND, state: &mut State, event: Event) {
                     set_close_enabled(hwnd, true);
                 }
                 Stage::Login => {
-                    SetWindowTextW(
-                        state.install_hint,
-                        wide(t(TextId::OpHint_Login)).as_ptr(),
-                    );
+                    SetWindowTextW(state.install_hint, wide(t(TextId::OpHint_Login)).as_ptr());
                     EnableWindow(state.cancel, 0);
                     set_close_enabled(hwnd, true);
                 }
@@ -4023,12 +4025,10 @@ unsafe fn plan_job_row(state: &mut State, slot: usize, label: &str) {
 fn version_label(installed: Option<&str>, latest: &str) -> String {
     match installed {
         None => tf(TextId::VersionLabel_NotInstalled, &[("latest", latest)]),
-        Some(installed) if VersionInfo::versions_match(installed, latest) => {
-            tf(
-                TextId::VersionLabel_InstalledLatest,
-                &[("installed", installed)],
-            )
-        }
+        Some(installed) if VersionInfo::versions_match(installed, latest) => tf(
+            TextId::VersionLabel_InstalledLatest,
+            &[("installed", installed)],
+        ),
         Some(installed) => tf(
             TextId::VersionLabel_Update,
             &[("installed", installed), ("latest", latest)],
@@ -4039,12 +4039,10 @@ fn version_label(installed: Option<&str>, latest: &str) -> String {
 fn bepinex_version_label(installed: bool, version: Option<&str>, latest: &str) -> String {
     match (installed, version) {
         (false, _) => tf(TextId::VersionLabel_NotInstalled, &[("latest", latest)]),
-        (true, Some(version)) if VersionInfo::versions_match(version, latest) => {
-            tf(
-                TextId::VersionLabel_InstalledLatest,
-                &[("installed", version)],
-            )
-        }
+        (true, Some(version)) if VersionInfo::versions_match(version, latest) => tf(
+            TextId::VersionLabel_InstalledLatest,
+            &[("installed", version)],
+        ),
         (true, Some(version)) => tf(
             TextId::VersionLabel_Update,
             &[("installed", version), ("latest", latest)],
@@ -4109,10 +4107,9 @@ fn component_labels(local: &LocalInfo, prefetched: &RemoteInfo) -> [String; 3] {
 /// 用户选定历史版本后，版本标签显示所选版本与已安装状态的对比。
 fn selected_version_label(installed: Option<&str>, selected: &str) -> String {
     match installed {
-        Some(current) if VersionInfo::versions_match(current, selected) => tf(
-            TextId::VersionLabel_SelectedSame,
-            &[("current", current)],
-        ),
+        Some(current) if VersionInfo::versions_match(current, selected) => {
+            tf(TextId::VersionLabel_SelectedSame, &[("current", current)])
+        }
         Some(current) => tf(
             TextId::VersionLabel_Selected,
             &[("current", current), ("selected", selected)],
@@ -4464,7 +4461,10 @@ unsafe fn refresh_installed_line(state: &State) {
                 &[("version", version)],
             )
         } else {
-            tf(TextId::Entry_ResourceExampleVersion, &[("version", version)])
+            tf(
+                TextId::Entry_ResourceExampleVersion,
+                &[("version", version)],
+            )
         });
     }
 
@@ -5119,10 +5119,7 @@ unsafe fn retranslate(hwnd: HWND, state: &mut State) {
     let caption = window_caption();
     SetWindowTextW(hwnd, wide(&caption).as_ptr());
     SetWindowTextW(state.title, wide(t(TextId::App_Title)).as_ptr());
-    SetWindowTextW(
-        state.lang_label,
-        wide(t(TextId::Label_Language)).as_ptr(),
-    );
+    SetWindowTextW(state.lang_label, wide(t(TextId::Label_Language)).as_ptr());
     // 语言控件跟着当前语言的标签文字左对齐排布
     let combo_y = nav_top() + (s(NAV_BUTTON_HEIGHT) - state.lang_combo_height) / 2;
     let lang_label_width = text_width(state.font, t(TextId::Label_Language));
@@ -5180,10 +5177,7 @@ unsafe fn retranslate(hwnd: HWND, state: &mut State) {
         wide(t(TextId::Directory_StatusTitle)).as_ptr(),
     );
     SetWindowTextW(state.game_hint, wide(t(TextId::Hint_GameRunning)).as_ptr());
-    SetWindowTextW(
-        state.game_recheck,
-        wide(t(TextId::Button_Recheck)).as_ptr(),
-    );
+    SetWindowTextW(state.game_recheck, wide(t(TextId::Button_Recheck)).as_ptr());
 
     // 组件页
     let components = [
@@ -5199,10 +5193,7 @@ unsafe fn retranslate(hwnd: HWND, state: &mut State) {
         );
     }
     SetWindowTextW(state.resource_note, wide(t(TextId::ResourceNote)).as_ptr());
-    SetWindowTextW(
-        state.console_check,
-        wide(t(TextId::ConsoleOption)).as_ptr(),
-    );
+    SetWindowTextW(state.console_check, wide(t(TextId::ConsoleOption)).as_ptr());
     SetWindowTextW(
         state.console_note,
         wide(t(TextId::ConsoleOptionNote)).as_ptr(),
@@ -5269,10 +5260,7 @@ unsafe fn retranslate(hwnd: HWND, state: &mut State) {
     );
     match state.stage {
         Some(Stage::Cleanup) => {
-            SetWindowTextW(
-                state.install_hint,
-                wide(t(TextId::OpHint_Cleanup)).as_ptr(),
-            );
+            SetWindowTextW(state.install_hint, wide(t(TextId::OpHint_Cleanup)).as_ptr());
         }
         Some(Stage::Deploy) => {
             SetWindowTextW(
@@ -5287,10 +5275,7 @@ unsafe fn retranslate(hwnd: HWND, state: &mut State) {
             );
         }
         Some(Stage::Login) => {
-            SetWindowTextW(
-                state.install_hint,
-                wide(t(TextId::OpHint_Login)).as_ptr(),
-            );
+            SetWindowTextW(state.install_hint, wide(t(TextId::OpHint_Login)).as_ptr());
         }
         // 未在阶段中时保留当前提示（可能是错误信息）
         None => {}

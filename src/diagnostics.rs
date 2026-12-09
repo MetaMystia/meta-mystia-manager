@@ -7,7 +7,7 @@ mod info;
 
 use crate::error::Result;
 use crate::format::format_bytes;
-use crate::i18n::{t, TextId};
+use crate::i18n::{TextId, t};
 use crate::platform::collect_system_report;
 use crate::telemetry::report_event;
 use crate::ui::{Ui, UiEvent};

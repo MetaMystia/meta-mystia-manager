@@ -10,7 +10,7 @@ use crate::fs::file_ops::{
     DeletionResult, DeletionStatus, collect_tmp_residue, count_results, extract_failed_files,
     glob_matches_filtered, run_deletion,
 };
-use crate::i18n::{tf, TextId};
+use crate::i18n::{TextId, tf};
 use crate::mode::UninstallMode;
 use crate::net::retry::RetryConfig;
 use crate::platform::{elevate_and_restart, is_elevated};
