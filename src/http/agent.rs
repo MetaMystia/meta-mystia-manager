@@ -134,6 +134,7 @@ impl StallingTransport {
         NextTimeout {
             after,
             reason: timeout.reason,
+            ..timeout
         }
     }
 }

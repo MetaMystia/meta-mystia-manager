@@ -21,6 +21,7 @@ RUSTFLAGS="-C target-feature=+crt-static -C link-arg=/IGNORE:4099" cargo xwin bu
 
 **环境要求**
 
+- Rust `1.89` 或更新版本
 - Windows 宿主：MSVC 工具链（`x86_64-pc-windows-msvc`）
 - 非 Windows 宿主（macOS / Linux）：[cargo-xwin](https://github.com/rust-cross/cargo-xwin)；macOS 上还需要 Homebrew LLVM（提供 `clang-cl`）
 - 两者都需要先安装目标平台标准库：`rustup target add x86_64-pc-windows-msvc`

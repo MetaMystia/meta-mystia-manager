@@ -37,7 +37,7 @@ jobs:
       PYTHONUTF8: "1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0 # git 历史与 tag 都要有，用于生成发行日志素材
 
@@ -131,7 +131,7 @@ jobs:
 
       - name: Cache thunk-rs assets
         id: thunk-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.thunk-rs-assets
           # thunk-rs 内置的 VC-LTL5 / YY-Thunks 版本只在升级该 crate 时变化，
@@ -225,7 +225,7 @@ jobs:
           Write-Host "$name  $hash"
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: meta-mystia-manager-v${{ steps.version.outputs.version }}

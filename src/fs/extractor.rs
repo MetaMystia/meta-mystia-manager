@@ -113,7 +113,13 @@ impl Extractor {
                 continue;
             };
 
-            if !Self::is_safe_path(&path) || file.is_symlink() || file.name().ends_with('/') {
+            let name = file.name().map_err(|e| {
+                ManagerError::ExtractFailed(tf(
+                    TextId::Err_ReadZipEntryFailed,
+                    &[("index", &i.to_string()), ("error", &e.to_string())],
+                ))
+            })?;
+            if !Self::is_safe_path(&path) || file.is_symlink() || name.ends_with('/') {
                 continue;
             }
             if Self::is_excluded(&path, exclude_patterns) {
@@ -219,7 +225,16 @@ impl Extractor {
 
             let outpath = dest_dir.join(&file_path);
 
-            if file.name().ends_with('/') {
+            let is_directory = file
+                .name()
+                .map_err(|e| {
+                    ManagerError::ExtractFailed(tf(
+                        TextId::Err_ReadZipEntryFailed,
+                        &[("index", &i.to_string()), ("error", &e.to_string())],
+                    ))
+                })?
+                .ends_with('/');
+            if is_directory {
                 fs::create_dir_all(&outpath).map_err(|e| {
                     ManagerError::from(io::Error::new(
                         e.kind(),
