@@ -49,6 +49,9 @@ pub struct VersionInfo {
     /// 各组件的下载路径
     #[serde(default)]
     pub paths: DownloadPaths,
+    /// Unity 基础库下载地址模板。
+    #[serde(rename = "unityLibrariesMirror", default)]
+    pub unity_libraries_mirror: Option<String>,
     /// ResourceExample ZIP 的候选文件名列表
     #[serde(default)]
     pub zips: Vec<String>,

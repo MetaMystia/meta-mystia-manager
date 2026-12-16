@@ -278,7 +278,7 @@ impl<'a> Upgrader<'a> {
         let show_bepinex_console = self.show_bepinex_console;
 
         if !bepinex_needs_upgrade && !dll_needs_upgrade && !resourceex_needs_upgrade {
-            update_bepinex_config(&self.game_root, show_bepinex_console, false)?;
+            update_bepinex_config(&self.game_root, show_bepinex_console, None)?;
             self.ui.emit(UiEvent::UpgradeNoUpdateNeeded)?;
             return Ok(());
         }
@@ -437,7 +437,11 @@ impl<'a> Upgrader<'a> {
             update_bepinex_config(
                 &self.game_root,
                 show_bepinex_console,
-                !bepinex_from_primary.load(AtomicOrdering::Relaxed),
+                if bepinex_from_primary.load(AtomicOrdering::Relaxed) {
+                    None
+                } else {
+                    version_info.unity_libraries_mirror.as_deref()
+                },
             )?;
 
             if let Some(bepinex_path) = &temp_bepinex_path {

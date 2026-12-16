@@ -315,7 +315,15 @@ impl<'a> Installer<'a> {
                 })?;
             }
 
-            update_bepinex_config(&self.game_root, show_bepinex_console, !bepinex_from_primary)?;
+            update_bepinex_config(
+                &self.game_root,
+                show_bepinex_console,
+                if bepinex_from_primary {
+                    None
+                } else {
+                    version_info.unity_libraries_mirror.as_deref()
+                },
+            )?;
 
             Extractor::deploy_metamystia(&dll_path, &self.game_root)?;
 
@@ -463,13 +471,11 @@ impl<'a> Installer<'a> {
     }
 }
 
-const UNITY_LIBRARIES_MIRROR: &str = "https://url.izakaya.cc/unity-library";
-
 /// 更新 BepInEx 配置：只写需要改的键，值没变就不动文件。
 pub fn update_bepinex_config(
     game_root: &Path,
     show_console: bool,
-    mirror_unity_libraries: bool,
+    unity_libraries_mirror: Option<&str>,
 ) -> Result<()> {
     if is_fs_dry_run() {
         return Ok(());
@@ -504,17 +510,15 @@ pub fn update_bepinex_config(
         changed = true;
     }
 
-    if mirror_unity_libraries {
+    if let Some(mirror) = unity_libraries_mirror
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !value.contains(['\r', '\n']))
+    {
         let source_now =
             read_ini_value(&text, "IL2CPP", "UnityBaseLibrariesSource").unwrap_or_default();
 
-        if !source_now.eq_ignore_ascii_case(UNITY_LIBRARIES_MIRROR) {
-            text = set_ini_value(
-                &text,
-                "IL2CPP",
-                "UnityBaseLibrariesSource",
-                UNITY_LIBRARIES_MIRROR,
-            );
+        if source_now != mirror {
+            text = set_ini_value(&text, "IL2CPP", "UnityBaseLibrariesSource", mirror);
             changed = true;
         }
     }
