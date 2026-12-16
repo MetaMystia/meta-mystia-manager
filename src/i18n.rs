@@ -392,6 +392,7 @@ text_ids! {
     Log_ConfigDirCreateFailed,
     Log_DiagnosticsExported,
     Log_DirManyFiles,
+    Log_DownloadCacheHit,
     Log_Endpoint_BepInExPrimary,
     Log_Endpoint_FileService,
     Log_FreeSpaceLow,

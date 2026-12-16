@@ -1,5 +1,6 @@
 //! 版本信息获取与文件下载。
 
+use self::transfer::{AssetFormat, validate_asset, validate_full_response};
 use crate::error::{ManagerError, Result};
 use crate::fs::file_ops::atomic_rename_or_copy;
 use crate::http::{build_download_agent, build_metadata_agent, host_key};
@@ -29,6 +30,7 @@ use std::{
 };
 use ureq::ResponseExt;
 
+mod cache;
 mod github;
 mod keys;
 mod transfer;
@@ -260,17 +262,25 @@ impl<'a> Downloader<'a> {
 
         let filename = VersionInfo::metamystia_filename(version);
 
+        if self.restore_cached(dest, slot)? {
+            return Ok(());
+        }
+
         if try_github {
             match self.fetch_dll_download_url_from_github(version) {
-                Ok(url) => match self.download_file_with_progress_and_speed_check(
-                    &url,
-                    dest,
-                    None,
-                    None,
-                    Some(EXTERNAL_SOURCE_MIN_SPEED_BPS),
-                    slot,
-                ) {
+                Ok(url) => match self
+                    .download_file_with_progress_and_speed_check(
+                        &url,
+                        dest,
+                        None,
+                        None,
+                        Some(EXTERNAL_SOURCE_MIN_SPEED_BPS),
+                        slot,
+                    )
+                    .and_then(|()| validate_asset(dest, AssetFormat::Dll))
+                {
                     Ok(()) => {
+                        Self::cache_download(dest);
                         report_event("Download.Metamystia.Success.GitHub", Some(version));
                         return Ok(());
                     }
@@ -295,14 +305,18 @@ impl<'a> Downloader<'a> {
             self.ui.emit(UiEvent::DownloadTryFallbackMetamystia)?;
         }
 
-        match self.download_asset_with_key(
-            category,
-            &filename,
-            dest,
-            t(TextId::Err_Op_DownloadDll),
-            slot,
-        ) {
+        match self
+            .download_asset_with_key(
+                category,
+                &filename,
+                dest,
+                t(TextId::Err_Op_DownloadDll),
+                slot,
+            )
+            .and_then(|()| validate_asset(dest, AssetFormat::Dll))
+        {
             Ok(()) => {
+                Self::cache_download(dest);
                 report_event("Download.Metamystia.Success.Fallback", Some(version));
                 Ok(())
             }
@@ -329,14 +343,22 @@ impl<'a> Downloader<'a> {
 
         let filename = VersionInfo::resourceex_filename(version);
 
-        match self.download_asset_with_key(
-            category,
-            &filename,
-            dest,
-            t(TextId::Err_Op_DownloadResourceEx),
-            slot,
-        ) {
+        if self.restore_cached(dest, slot)? {
+            return Ok(());
+        }
+
+        match self
+            .download_asset_with_key(
+                category,
+                &filename,
+                dest,
+                t(TextId::Err_Op_DownloadResourceEx),
+                slot,
+            )
+            .and_then(|()| validate_asset(dest, AssetFormat::ResourcePack))
+        {
             Ok(()) => {
+                Self::cache_download(dest);
                 report_event("Download.ResourceEx.Success", Some(version));
                 Ok(())
             }
@@ -360,6 +382,11 @@ impl<'a> Downloader<'a> {
 
         let filename = version_info.bepinex_filename()?;
         let build = version_info.bepinex_version()?;
+
+        if let Some(from_primary) = self.restore_cached_bepinex(dest, build, slot)? {
+            return Ok(from_primary);
+        }
+
         let config = self.remote_config()?;
 
         report_event("Download.BepInEx.Start", Some(build));
@@ -383,7 +410,11 @@ impl<'a> Downloader<'a> {
                 &primary_url,
                 t(TextId::Err_Op_QueryBepInEx),
                 None,
-            );
+            )
+            .and_then(|response| {
+                validate_full_response(&response)?;
+                Ok(response)
+            });
 
             match primary_result {
                 Ok(resp) => {
@@ -397,15 +428,19 @@ impl<'a> Downloader<'a> {
                         ))?
                         .download_id()?;
 
-                    match self.write_response_to_file(
-                        resp.into_body().into_reader(),
-                        dest,
-                        id,
-                        total_size,
-                        None,
-                        Some(EXTERNAL_SOURCE_MIN_SPEED_BPS),
-                    ) {
+                    match self
+                        .write_response_to_file(
+                            resp.into_body().into_reader(),
+                            dest,
+                            id,
+                            total_size,
+                            None,
+                            Some(EXTERNAL_SOURCE_MIN_SPEED_BPS),
+                        )
+                        .and_then(|()| validate_asset(dest, AssetFormat::BepInEx))
+                    {
                         Ok(()) => {
+                            Self::cache_bepinex(dest, build, true);
                             report_event("Download.BepInEx.Success.Primary", Some(build));
                             return Ok(true);
                         }
@@ -429,14 +464,18 @@ impl<'a> Downloader<'a> {
             }
         }
 
-        match self.download_asset_with_key(
-            version_info.paths.bep_in_ex.as_deref(),
-            filename,
-            dest,
-            t(TextId::Err_Op_DownloadBepInEx),
-            slot,
-        ) {
+        match self
+            .download_asset_with_key(
+                version_info.paths.bep_in_ex.as_deref(),
+                filename,
+                dest,
+                t(TextId::Err_Op_DownloadBepInEx),
+                slot,
+            )
+            .and_then(|()| validate_asset(dest, AssetFormat::BepInEx))
+        {
             Ok(()) => {
+                Self::cache_bepinex(dest, build, false);
                 report_event("Download.BepInEx.Success.Fallback", Some(build));
                 Ok(false)
             }

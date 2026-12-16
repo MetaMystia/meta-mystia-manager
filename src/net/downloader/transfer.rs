@@ -7,10 +7,12 @@ use super::{
     WARMUP_DURATION, Write, atomic_rename_or_copy, check_response_status, cmp, fs, io,
     report_event, sleep,
 };
+use crate::config::BEPINEX_CORE_DLL;
 use crate::i18n::{TextId, t, tf};
 use crate::ui::{JobOutcome, Ui, UiEvent};
 
 use std::{
+    io::{Seek, SeekFrom},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -204,11 +206,83 @@ fn create_download_temp_file(dest: &Path) -> Result<(PathBuf, File)> {
     Ok((tmp_path, tmp_file))
 }
 
-fn display_name(path: &Path) -> String {
+pub(super) fn display_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+pub(super) enum AssetFormat {
+    Dll,
+    BepInEx,
+    ResourcePack,
+}
+
+pub(super) fn validate_full_response(response: &ureq::http::Response<ureq::Body>) -> Result<()> {
+    if response.status() == ureq::http::StatusCode::PARTIAL_CONTENT
+        || response
+            .headers()
+            .contains_key(ureq::http::header::CONTENT_RANGE)
+    {
+        return Err(ManagerError::Other(
+            t(TextId::Err_DownloadChecksumFailed).to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_asset(path: &Path, format: AssetFormat) -> Result<()> {
+    let file = File::open(path)?;
+    let valid = match format {
+        AssetFormat::Dll => has_pe_header(file),
+        AssetFormat::BepInEx | AssetFormat::ResourcePack => {
+            zip::ZipArchive::new(file).is_ok_and(|archive| {
+                !archive.is_empty()
+                    && (!matches!(format, AssetFormat::BepInEx)
+                        || archive.file_names().any(|name| {
+                            name.is_ok_and(|name| name.eq_ignore_ascii_case(BEPINEX_CORE_DLL))
+                        }))
+            })
+        }
+    };
+    if valid {
+        return Ok(());
+    }
+    report_event("Download.InvalidFormat", Some(&display_name(path)));
+    Err(ManagerError::Other(
+        t(TextId::Err_DownloadChecksumFailed).to_string(),
+    ))
+}
+
+fn has_pe_header(mut file: File) -> bool {
+    let mut dos = [0; 64];
+    if file.read_exact(&mut dos).is_err() || &dos[..2] != b"MZ" {
+        return false;
+    }
+    let pe_offset = u64::from(u32::from_le_bytes([dos[60], dos[61], dos[62], dos[63]]));
+    let mut coff = [0; 24];
+    let mut magic = [0; 2];
+    if pe_offset < 64
+        || file.seek(SeekFrom::Start(pe_offset)).is_err()
+        || file.read_exact(&mut coff).is_err()
+        || &coff[..4] != b"PE\0\0"
+        || file.read_exact(&mut magic).is_err()
+    {
+        return false;
+    }
+    let sections = u64::from(u16::from_le_bytes([coff[6], coff[7]]));
+    let optional_size = u64::from(u16::from_le_bytes([coff[20], coff[21]]));
+    let minimum_optional_size = match u16::from_le_bytes(magic) {
+        0x10b => 96,
+        0x20b => 112,
+        _ => return false,
+    };
+    sections > 0
+        && optional_size >= minimum_optional_size
+        && file
+            .metadata()
+            .is_ok_and(|meta| pe_offset + 24 + optional_size + sections * 40 <= meta.len())
 }
 
 impl Downloader<'_> {
@@ -265,6 +339,7 @@ impl Downloader<'_> {
         {
             return Err(err);
         }
+        validate_full_response(&response)?;
 
         let total_size = file_size.or_else(|| Self::content_length(&response));
         let filename = dest.file_name().map_or_else(
@@ -461,6 +536,14 @@ impl Downloader<'_> {
             }
         }
 
+        if downloaded == 0 || total_size.is_some_and(|expected| expected != downloaded) {
+            drop(tmp_file);
+            let _ = fs::remove_file(&tmp_path);
+            return Err(ManagerError::Other(
+                t(TextId::Err_DownloadChecksumFailed).to_string(),
+            ));
+        }
+
         if let Err(e) = tmp_file.flush() {
             drop(tmp_file);
             let _ = fs::remove_file(&tmp_path);
@@ -477,6 +560,7 @@ impl Downloader<'_> {
             )));
         }
 
+        drop(tmp_file);
         self.finish_download(&tmp_path, dest, id)
     }
 
