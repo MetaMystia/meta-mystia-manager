@@ -35,16 +35,6 @@ impl RetryConfig {
         }
     }
 
-    /// 卸载重试：3 次尝试，10s 起步，上限 60s。
-    pub const fn uninstall() -> Self {
-        Self {
-            attempts: 3,
-            base_delay_secs: 10,
-            max_delay_secs: 60,
-            multiplier: 2.0,
-        }
-    }
-
     /// 第 `attempt` 次重试（从 0 开始）前的等待时长。
     ///
     /// 即 `base_delay_secs * multiplier^attempt`，并以 `max_delay_secs` 为上限。

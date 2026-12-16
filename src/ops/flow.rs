@@ -3,9 +3,11 @@
 //! 界面负责收集用户选择并展示进度，这里按顺序调用底层能力；
 //! 需要用户当场确认的少数问题仍然通过 [`Ui`] 回调界面。
 
+use crate::config::TEMP_DIR_NAME;
 use crate::diagnostics::export;
 use crate::env::check_game_running_cached;
 use crate::error::{ManagerError, Result};
+use crate::fs::{file_ops::file_lock_cancelled, temp_dir::has_pending_rollback};
 use crate::i18n::{TextId, t, tf};
 use crate::mode::{OperationMode, UninstallMode};
 use crate::net::downloader::Downloader;
@@ -64,6 +66,14 @@ pub fn run(ui: &dyn Ui, input: &Input) -> Result<()> {
     report_event("Run.Options", Some(&options_summary(input)));
 
     let result = run_inner(ui, input);
+    let result = if result.is_err()
+        && file_lock_cancelled()
+        && !has_pending_rollback(&input.game_root.join(TEMP_DIR_NAME))
+    {
+        Err(ManagerError::UserCancelled)
+    } else {
+        result
+    };
 
     match &result {
         Ok(()) => report_event("Run.Finished", None),
@@ -100,19 +110,24 @@ fn options_summary(input: &Input) -> String {
 fn run_inner(ui: &dyn Ui, input: &Input) -> Result<()> {
     let downloader = Downloader::new(ui);
 
-    if matches!(
+    let modifies_game = matches!(
         input.operation,
-        OperationMode::Install | OperationMode::Upgrade
-    ) {
+        OperationMode::Install | OperationMode::Upgrade | OperationMode::Uninstall
+    );
+    if modifies_game {
         if check_game_running_cached()? {
             ui.emit(UiEvent::GameRunningWarning)?;
             return Err(ManagerError::GameRunning);
         }
-
         if rollback::recover_interrupted(&input.game_root)? {
             ui.emit(UiEvent::Message(t(TextId::Log_AutoRecovered)))?;
         }
+    }
 
+    if matches!(
+        input.operation,
+        OperationMode::Install | OperationMode::Upgrade
+    ) {
         let version_info = downloader.fetch_version_info()?;
         ui.emit(UiEvent::DisplayVersion(version_info.manager_version()))?;
 

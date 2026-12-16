@@ -1,5 +1,8 @@
 //! 删除与残留清理。
 
+#[cfg(windows)]
+use super::locked::has_file_lock_prompt;
+use super::locked::{file_lock_cancelled, is_file_in_use, retry_file_io, set_file_lock_prompt};
 use super::{ensure_game_not_running_for_path, ensure_owner_writable};
 use crate::error::ManagerError;
 use crate::i18n::{TextId, tf};
@@ -15,22 +18,11 @@ use std::{
     sync::Arc,
 };
 
-// 共享冲突错误码
-#[cfg(windows)]
-const ERROR_SHARING_VIOLATION: i32 = 32;
-
 /// 将 `io::Error` 映射为更具体的 `ManagerError`（Windows 上识别“文件被占用”）。
 fn map_io_error_to_uninstall_error(err: &io::Error, path: &Path) -> ManagerError {
-    #[cfg(windows)]
-    if let Some(code) = err.raw_os_error()
-        && code == ERROR_SHARING_VIOLATION
-    {
+    if is_file_in_use(err) {
         return ManagerError::FileInUse(path.display().to_string());
     }
-
-    // 非 Windows 平台没有共享冲突错误码
-    #[cfg(not(windows))]
-    let _ = path;
 
     ManagerError::from(io::Error::new(err.kind(), err.to_string()))
 }
@@ -49,6 +41,9 @@ pub fn delete_paths(paths: &[PathBuf]) -> DeletionBatch {
     let mut result = DeletionBatch::default();
 
     for entry in paths {
+        if file_lock_cancelled() {
+            break;
+        }
         let deletion = if entry.is_dir() {
             delete_directory(entry)
         } else {
@@ -227,6 +222,7 @@ pub fn cleanup_tmp_residue(game_root: &Path) -> usize {
         return 0;
     }
 
+    let _prompt = set_file_lock_prompt(None);
     let result = delete_paths(&files);
     for (path, error) in &result.failed {
         report_event(
@@ -266,6 +262,9 @@ pub fn run_deletion(files: &[PathBuf], ui: &dyn Ui) -> Vec<DeletionResult> {
     let _ = ui.emit(UiEvent::DeletionStart);
 
     for (index, path) in files.iter().enumerate() {
+        if file_lock_cancelled() {
+            break;
+        }
         let label = if path.is_dir() {
             tf(
                 TextId::Log_DirManyFiles,
@@ -307,7 +306,7 @@ pub fn run_deletion(files: &[PathBuf], ui: &dyn Ui) -> Vec<DeletionResult> {
 fn delete_file(path: &Path) -> DeletionResult {
     delete_path(
         path,
-        |path| fs::remove_file(path),
+        |path| retry_file_io(&[path], || fs::remove_file(path)),
         TextId::Err_DeleteRemainsFile,
     )
 }
@@ -315,9 +314,53 @@ fn delete_file(path: &Path) -> DeletionResult {
 fn delete_directory(path: &Path) -> DeletionResult {
     delete_path(
         path,
-        |path| fs::remove_dir_all(path),
+        |path| match fs::remove_dir_all(path) {
+            #[cfg(windows)]
+            Err(error)
+                if has_file_lock_prompt()
+                    && (is_file_in_use(&error) || error.raw_os_error() == Some(5)) =>
+            {
+                let blocked = locked_descendant(path);
+                retry_file_io(&[blocked.as_deref().unwrap_or(path)], || {
+                    fs::remove_dir_all(path)
+                })
+            }
+            result => result,
+        },
         TextId::Err_DeleteRemainsDir,
     )
+}
+
+#[cfg(windows)]
+fn locked_descendant(path: &Path) -> Option<PathBuf> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if fs::OpenOptions::new()
+            .access_mode(DELETE)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)
+            .is_err_and(|error| is_file_in_use(&error))
+        {
+            return Some(path);
+        }
+        if metadata.is_dir()
+            && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            && let Ok(entries) = fs::read_dir(&path)
+        {
+            pending.extend(entries.flatten().map(|entry| entry.path()));
+        }
+    }
+    None
 }
 
 fn delete_path<F>(path: &Path, remove: F, still_exists_message: TextId) -> DeletionResult
@@ -352,6 +395,9 @@ where
             }
         }
         Err(e) => {
+            if file_lock_cancelled() {
+                return deletion_failed(path, ManagerError::UserCancelled);
+            }
             if let ManagerError::FileInUse(_) = map_io_error_to_uninstall_error(&e, path) {
                 return deletion_failed(path, ManagerError::FileInUse(path.display().to_string()));
             }
@@ -359,6 +405,7 @@ where
             // 权限错误时尝试清除只读并重试一次
             if e.kind() == io::ErrorKind::PermissionDenied
                 && let Ok(metadata) = fs::metadata(path)
+                && metadata.permissions().readonly()
             {
                 let perms = ensure_owner_writable(&metadata);
                 let _ = fs::set_permissions(path, perms);

@@ -15,7 +15,7 @@ use crate::env::{check_game_running, check_game_running_cached};
 use crate::error::ManagerError;
 use crate::i18n::{self, Lang, TextId, t, t_in, tf};
 use crate::mode::OperationMode;
-use crate::ops::flow::{Input, run as run_flow};
+use crate::ops::flow::Input;
 use crate::ops::self_update::remove_replaced_exe;
 use crate::platform::acquire_single_instance;
 use crate::platform::{MAIN_WINDOW_CLASS, focus_existing_manager_window, set_main_window};
@@ -4746,7 +4746,7 @@ unsafe fn start_operation(hwnd: HWND, state: &mut State) {
     thread::spawn(move || {
         let task_ui = Arc::clone(&ui);
         let result = panic::catch_unwind(panic::AssertUnwindSafe(move || {
-            run_flow(task_ui.as_ref(), &input)
+            bridge::run_operation(task_ui, &input)
         }));
 
         if matches!(result, Ok(Err(ManagerError::UserCancelled))) {

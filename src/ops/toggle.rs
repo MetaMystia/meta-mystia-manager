@@ -5,7 +5,7 @@ use crate::config::{
     METAMYSTIA_PLUGIN_GLOB, RESOURCEEX_ZIP_GLOB,
 };
 use crate::error::{ManagerError, Result};
-use crate::fs::file_ops::{atomic_rename_or_copy, glob_matches_by_filename};
+use crate::fs::file_ops::{atomic_rename_or_copy, glob_matches_by_filename, retry_file_io};
 use crate::i18n::{TextId, tf};
 use crate::ops::installer::{read_ini_value, set_ini_value};
 use crate::version::VersionInfo;
@@ -173,11 +173,15 @@ pub fn set_component_enabled(
 /// 写入 `doorstop_config.ini` 的 `[General] enabled`；返回是否真的改写了文件。
 pub fn set_doorstop_enabled(game_root: &Path, enabled: bool) -> Result<bool> {
     let path = game_root.join("doorstop_config.ini");
-    let Ok(text) = fs::read_to_string(&path) else {
-        return Err(ManagerError::Other(tf(
-            TextId::Err_BepInExRequired,
-            &[("name", &path.display().to_string())],
-        )));
+    let text = match retry_file_io(&[&path], || fs::read_to_string(&path)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(ManagerError::Other(tf(
+                TextId::Err_BepInExRequired,
+                &[("name", &path.display().to_string())],
+            )));
+        }
+        Err(error) => return Err(error.into()),
     };
     let wanted = if enabled { "true" } else { "false" };
 
@@ -188,7 +192,7 @@ pub fn set_doorstop_enabled(game_root: &Path, enabled: bool) -> Result<bool> {
     }
 
     let updated = set_ini_value(&text, "General", "enabled", wanted);
-    fs::write(&path, updated.as_bytes()).map_err(|e| {
+    retry_file_io(&[&path], || fs::write(&path, updated.as_bytes())).map_err(|e| {
         ManagerError::from(io::Error::new(
             e.kind(),
             tf(

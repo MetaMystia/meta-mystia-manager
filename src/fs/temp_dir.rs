@@ -21,6 +21,11 @@ pub struct DirGuard {
 
 static REGISTERED_PATHS: OnceLock<Mutex<PathRegistry>> = OnceLock::new();
 
+pub fn has_pending_rollback(temp_dir: &Path) -> bool {
+    let rollback = temp_dir.join("rollback");
+    rollback.join("journal.json").is_file() && !rollback.join("journal.json.done").is_file()
+}
+
 impl DirGuard {
     fn new(path: PathBuf) -> Self {
         let m = REGISTERED_PATHS.get_or_init(|| Mutex::new(Vec::new()));
@@ -36,7 +41,7 @@ impl DirGuard {
         let path_clone = path.clone();
 
         register_cleanup(move || {
-            if path_clone.exists() {
+            if path_clone.exists() && !has_pending_rollback(&path_clone) {
                 let _ = fs::remove_dir_all(&path_clone);
             }
         });
@@ -56,8 +61,10 @@ impl Drop for DirGuard {
             *count == 0
         };
 
-        if should_delete && self.path.exists() {
-            let _ = fs::remove_dir_all(&self.path);
+        if should_delete {
+            if self.path.exists() && !has_pending_rollback(&self.path) {
+                let _ = fs::remove_dir_all(&self.path);
+            }
             if let Some(m) = REGISTERED_PATHS.get()
                 && let Ok(mut guard) = m.lock()
             {
@@ -76,6 +83,10 @@ pub fn create_temp_dir_with_guard(base: &Path) -> io::Result<(PathBuf, DirGuard)
         && guard.iter().any(|(p, _)| p == &temp_dir)
     {
         return Ok((temp_dir.clone(), DirGuard::new(temp_dir)));
+    }
+
+    if has_pending_rollback(&temp_dir) {
+        return Err(io::ErrorKind::AlreadyExists.into());
     }
 
     if temp_dir.exists()

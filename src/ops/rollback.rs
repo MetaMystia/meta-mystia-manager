@@ -5,14 +5,15 @@
 use crate::config::TEMP_DIR_NAME;
 use crate::error::{ManagerError, Result};
 use crate::fs::extractor::Extractor;
-use crate::fs::file_ops::atomic_rename_or_copy;
+use crate::fs::file_ops::{atomic_rename_or_copy, retry_file_io, set_file_lock_prompt};
+use crate::fs::temp_dir::has_pending_rollback;
 use crate::i18n::{TextId, tf};
 use crate::telemetry::report_event;
 
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 #[derive(Serialize, Deserialize)]
@@ -77,7 +78,7 @@ impl Rollback {
                 })?;
             }
 
-            fs::copy(target, &backup).map_err(|e| {
+            retry_file_io(&[target], || fs::copy(target, &backup)).map_err(|e| {
                 ManagerError::from(io::Error::new(
                     e.kind(),
                     tf(
@@ -254,33 +255,17 @@ impl Rollback {
     /// 部署失败：删除本次新建的文件、恢复清理删除与改名备份、还原被覆盖的文件。
     /// 单项失败不会中断其余还原，最终把失败原因汇总返回。
     pub fn restore(self) -> Result<()> {
-        let result = restore_plan(
-            &self.game_root,
-            &self.backup_dir,
-            &self.created,
-            &self.overwritten,
-            &self.removed,
-            &self.renamed,
-        );
-
-        if result.is_ok() {
-            let _ = fs::remove_dir_all(&self.backup_dir);
-        }
-
-        result
+        recover_interrupted(&self.game_root).map(|_| ())
     }
 }
 
 /// 上次安装/升级被中断时，用落盘的回滚计划恢复；返回是否执行了恢复。
 pub fn recover_interrupted(game_root: &Path) -> Result<bool> {
-    let backup_dir = game_root.join(TEMP_DIR_NAME).join("rollback");
+    let temp_dir = game_root.join(TEMP_DIR_NAME);
+    let backup_dir = temp_dir.join("rollback");
     let journal_path = backup_dir.join("journal.json");
 
-    if backup_dir.join("journal.json.done").is_file() {
-        return Ok(false);
-    }
-
-    if !journal_path.is_file() {
+    if !has_pending_rollback(&temp_dir) {
         return Ok(false);
     }
 
@@ -319,6 +304,33 @@ pub fn recover_interrupted(game_root: &Path) -> Result<bool> {
         return Ok(false);
     }
 
+    if journal
+        .created
+        .iter()
+        .chain(&journal.overwritten)
+        .chain(&journal.removed)
+        .chain(
+            journal
+                .renamed
+                .iter()
+                .flat_map(|(backup, original)| [backup, original]),
+        )
+        .any(|path| {
+            path.as_os_str().is_empty()
+                || !path
+                    .components()
+                    .all(|part| matches!(part, Component::Normal(_)))
+        })
+    {
+        return Err(ManagerError::Other(tf(
+            TextId::Err_JournalParseFailed,
+            &[
+                ("path", &journal_path.display().to_string()),
+                ("error", crate::i18n::t(TextId::Err_InvalidFileName)),
+            ],
+        )));
+    }
+
     restore_plan(
         game_root,
         &backup_dir,
@@ -327,6 +339,7 @@ pub fn recover_interrupted(game_root: &Path) -> Result<bool> {
         &journal.removed,
         &journal.renamed,
     )?;
+    fs::remove_file(&journal_path)?;
     let _ = fs::remove_dir_all(&backup_dir);
     report_event("Rollback.Recovery.Success", None);
 
@@ -341,6 +354,7 @@ fn restore_plan(
     removed: &[PathBuf],
     renamed: &[(PathBuf, PathBuf)],
 ) -> Result<()> {
+    let _prompt = set_file_lock_prompt(None);
     let mut errors: Vec<String> = Vec::new();
 
     for relative in created {
@@ -471,5 +485,5 @@ fn copy_tree(source: &Path, destination: &Path) -> io::Result<()> {
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::copy(source, destination).map(|_| ())
+    retry_file_io(&[source], || fs::copy(source, destination)).map(|_| ())
 }

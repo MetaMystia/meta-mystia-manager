@@ -15,6 +15,8 @@ pub enum UiEvent<'a> {
     /// 展示管理工具版本（`None` 表示未知）
     DisplayVersion(Option<&'a str>),
     GameRunningWarning,
+    #[cfg(windows)]
+    FileInUseRetry(&'a Path, &'a [String]),
     Message(&'a str),
     Warn(&'a str),
     /// 在 Steam 库中找到游戏
@@ -67,9 +69,6 @@ pub enum UiEvent<'a> {
     UninstallNoFilesFound,
     UninstallTargetFiles(&'a [PathBuf]),
     UninstallConfirmDeletion(UninstallMode),
-    UninstallFilesInUse,
-    /// 等待重试文件占用（等待秒数，第几轮，总轮数）
-    UninstallWaitBeforeRetry(u64, usize, usize),
     UninstallAskElevate,
     UninstallRestartingElevated,
     UninstallAskRetryFailures,

@@ -3,6 +3,7 @@
 mod atomic;
 mod delete;
 mod glob;
+mod locked;
 
 use crate::config::TEMP_DIR_NAME;
 use crate::env::check_game_running_cached;
@@ -14,10 +15,11 @@ use std::{fs, path::Path};
 
 pub use atomic::{atomic_rename_or_copy, backup_to_path, next_backup_path};
 pub use delete::{
-    DeletionResult, DeletionStatus, cleanup_tmp_residue, collect_tmp_residue, count_results,
-    delete_paths, extract_failed_files, run_deletion,
+    DeletionStatus, cleanup_tmp_residue, collect_tmp_residue, count_results, delete_paths,
+    extract_failed_files, run_deletion,
 };
 pub use glob::{glob_matches_by_filename, glob_matches_filtered};
+pub use locked::{file_lock_cancelled, retry_file_io, set_file_lock_prompt};
 
 fn is_temp_path(path: &Path) -> bool {
     path.components().any(|c| c.as_os_str() == TEMP_DIR_NAME)

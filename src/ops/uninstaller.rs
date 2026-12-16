@@ -7,12 +7,11 @@ use crate::config::{
 };
 use crate::error::{ManagerError, Result};
 use crate::fs::file_ops::{
-    DeletionResult, DeletionStatus, collect_tmp_residue, count_results, extract_failed_files,
+    DeletionStatus, collect_tmp_residue, count_results, extract_failed_files, file_lock_cancelled,
     glob_matches_filtered, run_deletion,
 };
 use crate::i18n::{TextId, tf};
 use crate::mode::UninstallMode;
-use crate::net::retry::RetryConfig;
 use crate::platform::{elevate_and_restart, is_elevated};
 use crate::shutdown::run_shutdown;
 use crate::telemetry::report_event;
@@ -23,18 +22,7 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     process,
-    thread::sleep,
 };
-
-fn is_failed_in_use(results: &[DeletionResult], path: &Path) -> bool {
-    results
-        .iter()
-        .find(|r| r.path == path)
-        .is_some_and(|r| match &r.status {
-            DeletionStatus::Failed(err) => matches!(&**err, ManagerError::FileInUse(_)),
-            _ => false,
-        })
-}
 
 fn matches_target_filename(pattern: &str, path: &Path) -> bool {
     let Some(filename) = path.file_name().and_then(|name| name.to_str()) else {
@@ -177,33 +165,11 @@ impl<'a> Uninstaller<'a> {
         let mut all_results = run_deletion(&existing_files, self.ui);
 
         loop {
+            if file_lock_cancelled() {
+                return Err(ManagerError::UserCancelled);
+            }
             let failed_files = extract_failed_files(&all_results);
             if failed_files.is_empty() {
-                break;
-            }
-
-            let mut in_use_failures = Vec::new();
-            let mut perm_failures = Vec::new();
-            let mut other_failures = Vec::new();
-
-            for p in &failed_files {
-                if let Some(r) = all_results.iter().find(|r| &r.path == p) {
-                    match &r.status {
-                        DeletionStatus::Failed(e) => match &**e {
-                            ManagerError::FileInUse(_) => in_use_failures.push(p.clone()),
-                            ManagerError::PermissionDenied(_) => perm_failures.push(p.clone()),
-                            _ => other_failures.push(p.clone()),
-                        },
-                        _ => other_failures.push(p.clone()),
-                    }
-                } else {
-                    other_failures.push(p.clone());
-                }
-            }
-
-            if !in_use_failures.is_empty()
-                && self.retry_in_use_files(&in_use_failures, &mut all_results)?
-            {
                 break;
             }
 
@@ -233,22 +199,8 @@ impl<'a> Uninstaller<'a> {
             self.ui.emit(UiEvent::UninstallRetryingFailedItems)?;
 
             let mut seen = HashSet::new();
-            let mut retry_list = Vec::new();
-
-            let order = if is_elevated {
-                vec![&perm_failures, &other_failures]
-            } else {
-                vec![&other_failures, &perm_failures]
-            };
-
-            for group in order {
-                for p in group {
-                    if seen.insert(p.clone()) {
-                        retry_list.push(p.clone());
-                    }
-                }
-            }
-
+            let mut retry_list = failed_files;
+            retry_list.retain(|path| seen.insert(path.clone()));
             if !retry_list.is_empty() {
                 let retry_results = run_deletion(&retry_list, self.ui);
                 all_results.retain(|r| !retry_list.contains(&r.path));
@@ -276,45 +228,5 @@ impl<'a> Uninstaller<'a> {
         }
 
         Ok(())
-    }
-
-    /// 对「文件被占用」的失败项按退避策略重试删除。
-    ///
-    /// 返回是否已无任何失败项。
-    fn retry_in_use_files(
-        &self,
-        files: &[PathBuf],
-        all_results: &mut Vec<DeletionResult>,
-    ) -> Result<bool> {
-        self.ui.emit(UiEvent::UninstallFilesInUse)?;
-
-        let cfg = RetryConfig::uninstall();
-        let mut still_in_use = files.to_vec();
-
-        for attempt in 0..cfg.attempts {
-            if still_in_use.is_empty() {
-                break;
-            }
-
-            let delay = cfg.delay(attempt);
-            self.ui.emit(UiEvent::UninstallWaitBeforeRetry(
-                delay.as_secs(),
-                attempt + 1,
-                cfg.attempts,
-            ))?;
-            sleep(delay);
-
-            let retry_results = run_deletion(&still_in_use, self.ui);
-
-            all_results.retain(|r| !still_in_use.contains(&r.path));
-            all_results.extend(retry_results);
-
-            still_in_use = extract_failed_files(all_results)
-                .into_iter()
-                .filter(|p| is_failed_in_use(all_results, p))
-                .collect();
-        }
-
-        Ok(extract_failed_files(all_results).is_empty())
     }
 }

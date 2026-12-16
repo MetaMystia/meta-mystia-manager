@@ -7,8 +7,8 @@ use crate::config::{
 use crate::error::{ManagerError, Result};
 use crate::fs::extractor::Extractor;
 use crate::fs::file_ops::{
-    atomic_rename_or_copy, cleanup_tmp_residue, count_results, glob_matches_by_filename,
-    run_deletion,
+    atomic_rename_or_copy, cleanup_tmp_residue, count_results, file_lock_cancelled,
+    glob_matches_by_filename, retry_file_io, run_deletion,
 };
 use crate::fs::temp_dir::create_temp_dir_with_guard;
 use crate::i18n::{TextId, t, tf};
@@ -233,69 +233,69 @@ impl<'a> Installer<'a> {
 
         let mut rollback = Rollback::new(&self.game_root, &temp_dir);
 
-        if cleanup_before_deploy {
-            self.ui.emit(UiEvent::InstallStartCleanup)?;
-            let (success, failed) = self.run_install_cleanup(&mut rollback)?;
-            // 清理失败只提示：后续部署会真实写入，写不进去时再走回滚
-            self.ui
-                .emit(UiEvent::InstallCleanupResult(success, failed))?;
-            report_event(
-                "Install.Cleanup",
-                Some(&format!("success:{success};failed:{failed}")),
-            );
-        }
-
-        self.ui
-            .emit(UiEvent::InstallStep(3, t(TextId::Log_Step_InstallFiles)))?;
-
-        let bepinex_dir = self.game_root.join("BepInEx");
-        let bepinex_exists = bepinex_dir.exists();
-        let bepinex_cfg_path = bepinex_dir.join("config").join("BepInEx.cfg");
-        let config_exists = bepinex_cfg_path.is_file();
-        let mut exclusions: Vec<&str> = Vec::new();
-        if bepinex_exists {
-            exclusions.push("BepInEx/plugins");
-        }
-        if config_exists {
-            // 保留已有配置（含其它插件的 .cfg），不覆盖为压缩包默认值
-            exclusions.push("BepInEx/config");
-        }
-        let exclusions = exclusions.as_slice();
-        let dll_destination = dll_path.file_name().map_or_else(
-            || {
-                Err(ManagerError::Other(
-                    t(TextId::Log_InvalidDllName).to_string(),
-                ))
-            },
-            |name| Ok(bepinex_dir.join("plugins").join(name)),
-        )?;
-        let resourceex_destination = resourceex_path
-            .as_ref()
-            .map(|path| {
-                path.file_name().map_or_else(
-                    || {
-                        Err(ManagerError::Other(
-                            t(TextId::Log_InvalidZipName).to_string(),
-                        ))
-                    },
-                    |name| Ok(self.game_root.join("ResourceEx").join(name)),
-                )
-            })
-            .transpose()?;
-
-        // 干跑模式下不会真正写文件，无需备份
-        if !is_fs_dry_run() {
-            rollback.plan_zip(&bepinex_path, exclusions)?;
-            rollback.plan(&bepinex_cfg_path)?;
-            rollback.plan(&dll_destination)?;
-            if let Some(destination) = &resourceex_destination {
-                rollback.plan(destination)?;
+        let result = (|| -> Result<()> {
+            if cleanup_before_deploy {
+                self.ui.emit(UiEvent::InstallStartCleanup)?;
+                let (success, failed) = self.run_install_cleanup(&mut rollback)?;
+                // 清理失败只提示：后续部署会真实写入，写不进去时再走回滚
+                self.ui
+                    .emit(UiEvent::InstallCleanupResult(success, failed))?;
+                report_event(
+                    "Install.Cleanup",
+                    Some(&format!("success:{success};failed:{failed}")),
+                );
             }
 
-            rollback.arm()?;
-        }
+            self.ui
+                .emit(UiEvent::InstallStep(3, t(TextId::Log_Step_InstallFiles)))?;
 
-        let deploy = || -> Result<()> {
+            let bepinex_dir = self.game_root.join("BepInEx");
+            let bepinex_exists = bepinex_dir.exists();
+            let bepinex_cfg_path = bepinex_dir.join("config").join("BepInEx.cfg");
+            let config_exists = bepinex_cfg_path.is_file();
+            let mut exclusions: Vec<&str> = Vec::new();
+            if bepinex_exists {
+                exclusions.push("BepInEx/plugins");
+            }
+            if config_exists {
+                // 保留已有配置（含其它插件的 .cfg），不覆盖为压缩包默认值
+                exclusions.push("BepInEx/config");
+            }
+            let exclusions = exclusions.as_slice();
+            let dll_destination = dll_path.file_name().map_or_else(
+                || {
+                    Err(ManagerError::Other(
+                        t(TextId::Log_InvalidDllName).to_string(),
+                    ))
+                },
+                |name| Ok(bepinex_dir.join("plugins").join(name)),
+            )?;
+            let resourceex_destination = resourceex_path
+                .as_ref()
+                .map(|path| {
+                    path.file_name().map_or_else(
+                        || {
+                            Err(ManagerError::Other(
+                                t(TextId::Log_InvalidZipName).to_string(),
+                            ))
+                        },
+                        |name| Ok(self.game_root.join("ResourceEx").join(name)),
+                    )
+                })
+                .transpose()?;
+
+            // 干跑模式下不会真正写文件，无需备份
+            if !is_fs_dry_run() {
+                rollback.plan_zip(&bepinex_path, exclusions)?;
+                rollback.plan(&bepinex_cfg_path)?;
+                rollback.plan(&dll_destination)?;
+                if let Some(destination) = &resourceex_destination {
+                    rollback.plan(destination)?;
+                }
+
+                rollback.arm()?;
+            }
+
             Extractor::deploy_bepinex(&bepinex_path, &self.game_root, exclusions)?;
             let _ = set_doorstop_enabled(&self.game_root, true)?;
 
@@ -324,9 +324,9 @@ impl<'a> Installer<'a> {
             }
 
             Ok(())
-        };
+        })();
 
-        if let Err(e) = deploy() {
+        if let Err(e) = result {
             return match rollback.restore() {
                 Ok(()) => {
                     self.ui
@@ -454,6 +454,9 @@ impl<'a> Installer<'a> {
         }
 
         let results = run_deletion(&targets, self.ui);
+        if file_lock_cancelled() {
+            return Err(ManagerError::UserCancelled);
+        }
         let (success, failed, _skipped) = count_results(&results);
 
         Ok((success, failed))
@@ -473,7 +476,7 @@ pub fn update_bepinex_config(
     }
 
     let config_path = game_root.join("BepInEx").join("config").join("BepInEx.cfg");
-    let mut text = match fs::read_to_string(&config_path) {
+    let mut text = match retry_file_io(&[&config_path], || fs::read_to_string(&config_path)) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => {
@@ -538,7 +541,7 @@ pub fn update_bepinex_config(
     }
 
     let tmp_path = config_path.with_extension("cfg.tmp");
-    fs::write(&tmp_path, text.as_bytes()).map_err(|e| {
+    retry_file_io(&[&tmp_path], || fs::write(&tmp_path, text.as_bytes())).map_err(|e| {
         ManagerError::from(io::Error::new(
             e.kind(),
             tf(

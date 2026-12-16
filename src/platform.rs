@@ -60,3 +60,6 @@ pub use imp::suppress_console_window;
 
 #[cfg(windows)]
 pub use imp::acquire_single_instance;
+
+#[cfg(windows)]
+pub(crate) use windows::file_lock;

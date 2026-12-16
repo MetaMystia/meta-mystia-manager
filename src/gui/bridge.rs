@@ -4,11 +4,12 @@
 use crate::config::BEPINEX_CORE_DLL;
 use crate::env::{check_game_directory, check_game_running_cached};
 use crate::error::Result;
+use crate::fs::file_ops::set_file_lock_prompt;
 use crate::i18n::{TextId, t, tf};
 use crate::mode::{OperationMode, UninstallMode};
 use crate::net::downloader::{Downloader, MAX_PARALLEL_DOWNLOADS};
 use crate::net::remote_config;
-use crate::ops::flow::self_update;
+use crate::ops::flow::{self, Input, self_update};
 use crate::ops::installer::is_bepinex_console_enabled;
 use crate::ops::rollback;
 use crate::ops::toggle::doorstop_enabled;
@@ -23,8 +24,9 @@ use std::{
     mem,
     path::{Path, PathBuf},
     process,
+    rc::Rc,
     sync::{
-        Mutex, PoisonError,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering},
         mpsc::{Sender, channel},
     },
@@ -471,6 +473,23 @@ pub fn run_self_update(ui: &GuiUi) {
     }
 }
 
+/// 运行后台流程：安装、升级、卸载、管理组件。
+pub fn run_operation(ui: Arc<GuiUi>, input: &Input) -> Result<()> {
+    let _prompt = matches!(
+        input.operation,
+        OperationMode::Install | OperationMode::Upgrade | OperationMode::Uninstall
+    )
+    .then(|| {
+        let ui = Arc::clone(&ui);
+        set_file_lock_prompt(Some(Rc::new(move |path, applications| {
+            ui.emit(UiEvent::FileInUseRetry(path, applications))
+                .and_then(UiReply::bool)
+                .unwrap_or(false)
+        })))
+    });
+    flow::run(ui.as_ref(), input)
+}
+
 /// 拉取指定版本的发行说明（切换安装版本时用）。
 pub fn fetch_release_notes(ui: &GuiUi, version: String) {
     ui.set_download_aborted(false);
@@ -496,6 +515,12 @@ impl Ui for GuiUi {
             }
             UiEvent::GameRunningWarning => {
                 self.display_game_running_warning()?;
+            }
+            #[cfg(windows)]
+            UiEvent::FileInUseRetry(path, applications) => {
+                return Ok(UiReply::Bool(
+                    self.ask_file_in_use_retry(path, applications)?,
+                ));
             }
             UiEvent::Message(text) => {
                 self.message(text)?;
@@ -598,12 +623,6 @@ impl Ui for GuiUi {
             }
             UiEvent::UninstallConfirmDeletion(mode) => {
                 return Ok(UiReply::Bool(self.uninstall_confirm_deletion(mode)?));
-            }
-            UiEvent::UninstallFilesInUse => {
-                self.uninstall_files_in_use_warning()?;
-            }
-            UiEvent::UninstallWaitBeforeRetry(delay, attempt, attempts) => {
-                self.uninstall_wait_before_retry(delay, attempt, attempts)?;
             }
             UiEvent::UninstallAskElevate => {
                 return Ok(UiReply::Bool(self.uninstall_ask_elevate_permission()?));
@@ -777,6 +796,32 @@ impl GuiUi {
     fn display_game_running_warning(&self) -> Result<()> {
         self.error(t(TextId::Bridge_GameRunningRetry));
         Ok(())
+    }
+
+    #[cfg(windows)]
+    fn ask_file_in_use_retry(&self, path: &Path, applications: &[String]) -> Result<bool> {
+        let path = path.display().to_string();
+        let (content, action) = if applications.is_empty() {
+            (
+                tf(TextId::Dialog_FileInUseManual, &[("path", &path)]),
+                t(TextId::Button_Retry),
+            )
+        } else {
+            (
+                tf(
+                    TextId::Dialog_FileInUseClose,
+                    &[("path", &path), ("apps", &applications.join("\n"))],
+                ),
+                t(TextId::Button_CloseAppsRetry),
+            )
+        };
+
+        Ok(self.confirm(
+            t(TextId::Dialog_FileInUseTitle),
+            &content,
+            action,
+            t(TextId::Button_Cancel),
+        ))
     }
 
     fn message(&self, text: &str) -> Result<()> {
@@ -1046,28 +1091,6 @@ impl GuiUi {
         report_event("UI.Uninstall.Confirm.Choice", Some(yes_no(confirmed)));
 
         Ok(confirmed)
-    }
-
-    fn uninstall_files_in_use_warning(&self) -> Result<()> {
-        self.error(t(TextId::Bridge_FileInUseWarning));
-        Ok(())
-    }
-
-    fn uninstall_wait_before_retry(
-        &self,
-        delay_secs: u64,
-        attempt: usize,
-        attempts: usize,
-    ) -> Result<()> {
-        self.log(tf(
-            TextId::Bridge_FileStillInUse,
-            &[
-                ("delay_secs", &delay_secs.to_string()),
-                ("attempt", &attempt.to_string()),
-                ("attempts", &attempts.to_string()),
-            ],
-        ));
-        Ok(())
     }
 
     fn uninstall_ask_elevate_permission(&self) -> Result<bool> {

@@ -90,6 +90,7 @@
     "NTSTATUS",
     "outpath",
     "pidl",
+    "pids",
     "pkce",
     "Prng",
     "PROCESSENTRY",

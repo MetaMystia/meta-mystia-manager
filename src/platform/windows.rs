@@ -44,6 +44,7 @@ use windows_sys::Win32::{
     UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
 };
 
+pub(crate) mod file_lock;
 mod machine_id;
 mod proxy;
 mod registry;

@@ -7,8 +7,8 @@ use crate::config::{
 use crate::error::{ManagerError, Result};
 use crate::fs::extractor::Extractor;
 use crate::fs::file_ops::{
-    atomic_rename_or_copy, backup_to_path, cleanup_tmp_residue, delete_paths,
-    glob_matches_by_filename, glob_matches_filtered, next_backup_path,
+    atomic_rename_or_copy, backup_to_path, cleanup_tmp_residue, delete_paths, file_lock_cancelled,
+    glob_matches_by_filename, glob_matches_filtered, next_backup_path, retry_file_io,
 };
 use crate::fs::temp_dir::create_temp_dir_with_guard;
 use crate::i18n::{TextId, t, tf};
@@ -563,6 +563,9 @@ impl<'a> Upgrader<'a> {
     ) -> Result<()> {
         let entries = glob_matches_by_filename(pattern, matcher);
         let result = delete_paths(&entries);
+        if file_lock_cancelled() {
+            return Err(ManagerError::UserCancelled);
+        }
 
         for deleted in &result.deleted {
             self.ui.emit(UiEvent::UpgradeDeleted(deleted))?;
@@ -640,7 +643,7 @@ impl<'a> Upgrader<'a> {
         }
 
         let tmp_new = destination.with_extension(temp_extension);
-        fs::copy(temp_path, &tmp_new).map_err(|e| {
+        retry_file_io(&[&tmp_new], || fs::copy(temp_path, &tmp_new)).map_err(|e| {
             ManagerError::from(io::Error::new(
                 e.kind(),
                 tf(
@@ -802,7 +805,7 @@ impl<'a> Upgrader<'a> {
         };
         let root = self.game_root.join(DISABLED_DIR_NAME);
 
-        fs::remove_file(source).map_err(|e| {
+        retry_file_io(&[source], || fs::remove_file(source)).map_err(|e| {
             ManagerError::from(io::Error::new(
                 e.kind(),
                 tf(

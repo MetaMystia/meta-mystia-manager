@@ -1,7 +1,7 @@
 //! ZIP 解压与条目校验。
 
 use crate::error::{ManagerError, Result};
-use crate::fs::file_ops::atomic_rename_or_copy;
+use crate::fs::file_ops::{atomic_rename_or_copy, retry_file_io};
 use crate::i18n::{TextId, t, tf};
 use crate::platform::is_fs_dry_run;
 use crate::telemetry::report_event;
@@ -63,6 +63,7 @@ fn write_entry_to_file(entry: &mut impl io::Read, outpath: &Path) -> Result<()> 
         )));
     }
 
+    drop(tmp_file);
     if let Err(e) = atomic_rename_or_copy(&tmp_path, outpath) {
         let _ = fs::remove_file(&tmp_path);
         return Err(ManagerError::from(io::Error::other(tf(
@@ -409,7 +410,7 @@ impl Extractor {
         }
 
         let tmp_dest = dest.with_extension(temp_extension);
-        fs::copy(src, &tmp_dest).map_err(|e| {
+        retry_file_io(&[&tmp_dest], || fs::copy(src, &tmp_dest)).map_err(|e| {
             ManagerError::from(io::Error::new(
                 e.kind(),
                 tf(

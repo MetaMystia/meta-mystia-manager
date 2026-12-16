@@ -1,10 +1,10 @@
 //! 原子写入与备份。
 
 use super::ensure_game_not_running_for_path;
+use super::locked::{file_lock_cancelled, is_file_in_use, retry_file_io};
 use crate::error::ManagerError;
-use crate::platform::is_fs_dry_run;
-
 use crate::i18n::{TextId, tf};
+use crate::platform::is_fs_dry_run;
 
 use std::{
     fs, io,
@@ -24,9 +24,14 @@ pub fn atomic_rename_or_copy(src: &Path, dst: &Path) -> Result<(), ManagerError>
         fs::create_dir_all(parent).map_err(ManagerError::from)?;
     }
 
-    match fs::rename(src, dst) {
+    match retry_file_io(&[dst, src], || fs::rename(src, dst)) {
         Ok(()) => Ok(()),
-        Err(rename_err) => {
+        Err(_) if file_lock_cancelled() => Err(ManagerError::UserCancelled),
+        Err(error) if is_file_in_use(&error) => {
+            let target = if dst.exists() { dst } else { src };
+            Err(ManagerError::FileInUse(target.display().to_string()))
+        }
+        Err(rename_err) if rename_err.kind() == io::ErrorKind::CrossesDevices => {
             let mut tmp_path = dst.with_extension("tmp");
             let mut tmp_idx = 0;
             while tmp_path.exists() {
@@ -50,13 +55,16 @@ pub fn atomic_rename_or_copy(src: &Path, dst: &Path) -> Result<(), ManagerError>
                 let _ = f.sync_all();
             }
 
-            match fs::rename(&tmp_path, dst) {
+            match retry_file_io(&[dst], || fs::rename(&tmp_path, dst)) {
                 Ok(()) => {
                     let _ = fs::remove_file(src);
                     Ok(())
                 }
                 Err(e) => {
                     let _ = fs::remove_file(&tmp_path);
+                    if file_lock_cancelled() {
+                        return Err(ManagerError::UserCancelled);
+                    }
                     Err(ManagerError::from(io::Error::other(tf(
                         TextId::Err_RenameTargetFailed,
                         &[
@@ -67,6 +75,13 @@ pub fn atomic_rename_or_copy(src: &Path, dst: &Path) -> Result<(), ManagerError>
                 }
             }
         }
+        Err(error) => Err(ManagerError::from(io::Error::other(tf(
+            TextId::Err_RenameTargetFailed,
+            &[
+                ("path", &dst.display().to_string()),
+                ("error", &error.to_string()),
+            ],
+        )))),
     }
 }
 
